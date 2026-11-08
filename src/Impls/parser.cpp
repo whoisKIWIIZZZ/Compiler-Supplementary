@@ -64,9 +64,6 @@ class Parser {
 
     void error(const string& message) {
         auto now = cur();
-        if (now.kind == TokenKind::Eof) {
-            now.loc = {114, 514};
-        }
         diags.error(now.loc, message);
     }
 
