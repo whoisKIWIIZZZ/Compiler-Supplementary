@@ -15,5 +15,3 @@ using namespace std;
 //   * 用 panic-mode 恢复 (同步集合 ; } if while return) 继续分析, 尽量报出全部错误;
 //   * 仍返回一棵 (可能不完整的) 树, 文件末尾位置填进 CompUnit::end_loc, 但调用者看到 diags.has_errors() 后不会再用它.
 CompUnit* parse(const vector<Token>& tokens, Diagnostics& diags);
-
-

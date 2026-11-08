@@ -21,7 +21,6 @@ int usage() {
 }
 
 
-
 int run(int argc, char** argv) {
     Mode mode = Mode::None;
     bool optimize = false;
@@ -37,7 +36,7 @@ int run(int argc, char** argv) {
     if (mode == Mode::None) return usage();
 
     ios::sync_with_stdio(false);
-    
+
     //读cin里的所有东西到source
     const string source((istreambuf_iterator<char>(cin)), istreambuf_iterator<char>());
 
@@ -71,9 +70,6 @@ int run(int argc, char** argv) {
         diags.print_human(cerr);
         return 1;
     }
-
-
-
 }
 
 int main(int argc, char** argv) {

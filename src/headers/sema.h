@@ -13,4 +13,3 @@
 void check_semantics(CompUnit* unit, Diagnostics& diags);
 // 置为 false 时 main.cpp 跳过语义分析 (还没写完时用).
 inline constexpr bool kSemaEnabled = false;
-

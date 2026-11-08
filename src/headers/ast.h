@@ -31,8 +31,7 @@ using namespace std;
 
 // ---------------------------------------------------------------- 表达式
 
-enum class ExprKind
-{
+enum class ExprKind {
     NUMBER,    // 整数常量          用到: value          loc: 常量 Token
     VARIABLE,  // 变量引用          用到: name           loc: 名字 Token
     UNARY,     // 一元运算 op lhs   用到: unary_op, lhs  loc: 运算符 Token
@@ -40,22 +39,25 @@ enum class ExprKind
     CALL,      // 函数调用          用到: name, args     loc: 函数名 Token
 };
 
-enum class UnaryOp
-{
+enum class UnaryOp {
     PLUS,   // +x
     MINUS,  // -x
     NOT,    // !x, 结果为 0 或 1
 };
 
+// 下面这个 enum 故意让多个值挤在一行。clang-format 没有"每行放几个"的选项，
+// 只能整体跳过。注意标记行后面不能跟任何文字，跟了就不生效。
+// clang-format off
 enum class BinaryOp
 {
     ADD, SUB, MUL, DIV, MOD,  // 算术:  + - * / %
     LT, GT, LE, GE, EQ, NE,   // 关系:  < > <= >= == !=, 结果为 0 或 1
     AND, OR,                  // 逻辑:  && ||, 短路求值, 结果为 0 或 1
 };
+// clang-format on
 
-struct Expr
-{
+
+struct Expr {
     ExprKind kind = ExprKind::NUMBER;
     SourceLoc loc;
 
@@ -70,8 +72,7 @@ struct Expr
 
 // ---------------------------------------------------------------- 语句
 
-enum class StmtKind
-{
+enum class StmtKind {
     BLOCK,      // { ... }                  用到: stmts, rbrace_loc        loc: '{'
     EMPTY,      // ;                                                        loc: ';'
     EXPR,       // Expr ;                   用到: expr                     loc: 表达式起点
@@ -84,8 +85,7 @@ enum class StmtKind
     RETURN,     // return [Expr] ;          用到: expr (可为空)             loc: 'return'
 };
 
-struct Stmt
-{
+struct Stmt {
     StmtKind kind = StmtKind::EMPTY;
     SourceLoc loc;
 
@@ -106,20 +106,17 @@ struct Stmt
 
 // ---------------------------------------------------------------- 顶层
 
-enum class Type
-{
+enum class Type {
     INT,
     VOID,
 };
 
-struct Param
-{
+struct Param {
     string name;
     SourceLoc loc;  // 形参名 Token
 };
 
-struct FuncDef
-{
+struct FuncDef {
     Type return_type = Type::INT;
     string name;
     SourceLoc loc;              // 函数名 Token
@@ -129,8 +126,7 @@ struct FuncDef
     Stmt* body = nullptr;
 };
 
-struct CompUnit
-{
+struct CompUnit {
     vector<FuncDef*> funcs;  // 源码顺序, 至少一个
     SourceLoc end_loc;            // 文件末尾 (Eof Token) 的位置, "缺少 main" 报这一行
 };

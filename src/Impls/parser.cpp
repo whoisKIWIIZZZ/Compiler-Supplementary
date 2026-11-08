@@ -13,4 +13,3 @@ void dump(CompUnit* unit, ostream& out) {
     (void)out;
     TODO("dump (part 2, Impls/parser.cpp)");
 }
-
