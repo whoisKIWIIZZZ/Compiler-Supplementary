@@ -11,6 +11,8 @@
 #include "headers/parser.h"
 #include "headers/ast.h"
 #include "headers/sema.h"
+#include "headers/ir.h"
+#include "headers/irgen.h"
 
 using namespace std;
 enum class Mode { None, Token, Ast, Ir, Asm };
@@ -72,8 +74,18 @@ int run(int argc, char** argv) {
         return 1;
     }
 
+    //pt3
+    Module* m = generate_ir(unit);
+    if (!verify_module(m, cerr)) return 3;   // IR 不合法是编译器自己的 bug
+    //pt5: if (optimize) 跑 IR 优化, 每个 pass 之后可以再 verify_module
+    if (mode == Mode::Ir) {
+        print_module(m, cout);
+        return 0;
+    }
 
-
+    //pt4 & pt6
+    (void)optimize;
+    TODO("asm (part 4)");
 }
 
 int main(int argc, char** argv) {
