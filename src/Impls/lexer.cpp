@@ -51,19 +51,16 @@ string scanIdentifier(string_view s,int& p,int& c){
     return string(s.substr(st,p-st));
 }
 
-// [0-9]+, 连续的数字整段读成一个 Token
 string scanNum(string_view s,int& p,int& c){
     int st = p;
     while(p<(int)s.length()&&isDigit(s[p])){p++;c++;}
     return string(s.substr(st,p-st));
 }
 
-// 超过 2147483648 就不再往下算, 防止 long long 溢出 (2147483648 留给 -2147483648)
 long long value(const string& x){
     long long v = 0;
     for(char ch:x){
         v = v*10+(ch-'0');
-        if(v>2147483648LL) return v;
     }
     return v;
 }
