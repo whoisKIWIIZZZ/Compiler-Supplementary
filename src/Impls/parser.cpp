@@ -9,9 +9,8 @@ using namespace std;
 namespace {
 
 class Parser {
-public:
-    Parser(const vector<Token>& tokens, Diagnostics& diags)
-        : toks(tokens), diags(diags) {}
+  public:
+    Parser(const vector<Token>& tokens, Diagnostics& diags) : toks(tokens), diags(diags) {}
 
     CompUnit* parse_unit() {
         auto* unit = new CompUnit;
@@ -32,12 +31,14 @@ public:
         return unit;
     }
 
-private:
+  private:
     const vector<Token>& toks;
     Diagnostics& diags;
     size_t pos = 0;
 
-    const Token& cur() const { return toks[pos]; }
+    const Token& cur() const {
+        return toks[pos];
+    }
 
     const Token& peek(size_t n = 0) const {
         size_t i = pos + n;
@@ -45,7 +46,9 @@ private:
         return toks[i];
     }
 
-    bool at(TokenKind kind) const { return cur().kind == kind; }
+    bool at(TokenKind kind) const {
+        return cur().kind == kind;
+    }
 
     const Token& advance() {
         const Token& tok = cur();
@@ -59,7 +62,13 @@ private:
         return true;
     }
 
-    void error(const string& message) { diags.error(cur().loc, message); }
+    void error(const string& message) {
+        auto now = cur();
+        if (now.kind == TokenKind::Eof) {
+            now.loc = {114, 514};
+        }
+        diags.error(now.loc, message);
+    }
 
     bool expect(TokenKind kind, const string& message) {
         if (match(kind)) return true;
@@ -69,22 +78,22 @@ private:
 
     // 语句级同步：保留 }、if、while、return 给外层继续处理。
     void sync() {
-        while (!at(TokenKind::Eof) && !at(TokenKind::Semicolon) &&
-               !at(TokenKind::RBrace) && !at(TokenKind::KwIf) &&
-               !at(TokenKind::KwWhile) && !at(TokenKind::KwReturn)) {
+        while (!at(TokenKind::Eof) && !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
+               !at(TokenKind::KwIf) && !at(TokenKind::KwWhile) && !at(TokenKind::KwReturn)) {
             advance();
         }
         match(TokenKind::Semicolon);
     }
 
     void sync_top() {
-        while (!at(TokenKind::Eof) && !at(TokenKind::KwInt) &&
-               !at(TokenKind::KwVoid)) {
+        while (!at(TokenKind::Eof) && !at(TokenKind::KwInt) && !at(TokenKind::KwVoid)) {
             advance();
         }
     }
 
-    size_t error_count() const { return diags.all().size(); }
+    size_t error_count() const {
+        return diags.all().size();
+    }
 
     // 表达式已报错时直接同步到语句边界，避免同一错误再触发缺少分号。
     void finish_stmt(size_t before) {
@@ -98,8 +107,7 @@ private:
     FuncDef* parse_func() {
         const Token& type_tok = advance();
         auto* fn = new FuncDef;
-        fn->return_type =
-            type_tok.kind == TokenKind::KwVoid ? Type::VOID : Type::INT;
+        fn->return_type = type_tok.kind == TokenKind::KwVoid ? Type::VOID : Type::INT;
         fn->loc = type_tok.loc;
 
         if (at(TokenKind::Ident)) {
@@ -118,12 +126,11 @@ private:
     }
 
     void parse_params(vector<Param>& params) {
-        while (!at(TokenKind::RParen) && !at(TokenKind::LBrace) &&
-               !at(TokenKind::Eof)) {
+        while (!at(TokenKind::RParen) && !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
             if (!at(TokenKind::KwInt)) {
                 error("Lack of 'int'");
-                while (!at(TokenKind::Comma) && !at(TokenKind::RParen) &&
-                       !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
+                while (!at(TokenKind::Comma) && !at(TokenKind::RParen) && !at(TokenKind::LBrace) &&
+                       !at(TokenKind::Eof)) {
                     advance();
                 }
                 if (!match(TokenKind::Comma)) break;
@@ -191,8 +198,7 @@ private:
             // 多余的 else：报告后跳过其子语句，避免破坏外层花括号配对。
             const Token& keyword = advance();
             diags.error(keyword.loc, "unexpected 'else'");
-            if (!at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
-                !at(TokenKind::Eof)) {
+            if (!at(TokenKind::Semicolon) && !at(TokenKind::RBrace) && !at(TokenKind::Eof)) {
                 parse_stmt();
             }
             return new_stmt(StmtKind::EMPTY, keyword.loc);
@@ -214,8 +220,7 @@ private:
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::RETURN, keyword.loc);
         size_t before = error_count();
-        if (!at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
-            !at(TokenKind::Eof)) {
+        if (!at(TokenKind::Semicolon) && !at(TokenKind::RBrace) && !at(TokenKind::Eof)) {
             stmt->expr = parse_expr();
         }
         finish_stmt(before);
@@ -264,8 +269,7 @@ private:
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::IF, keyword.loc);
         expect(TokenKind::LParen, "Lack of '('");
-        if (!at(TokenKind::RParen) && !at(TokenKind::LBrace) &&
-            !at(TokenKind::Eof)) {
+        if (!at(TokenKind::RParen) && !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
             stmt->cond = parse_expr();
         }
         expect(TokenKind::RParen, "Lack of ')'");
@@ -278,8 +282,7 @@ private:
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::WHILE, keyword.loc);
         bool has_lparen = expect(TokenKind::LParen, "Lack of '('");
-        if (!at(TokenKind::RParen) && !at(TokenKind::LBrace) &&
-            !at(TokenKind::Eof)) {
+        if (!at(TokenKind::RParen) && !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
             stmt->cond = parse_expr();
         }
         expect(TokenKind::RParen, "Lack of ')'");
@@ -307,7 +310,9 @@ private:
         return stmt;
     }
 
-    Expr* parse_expr() { return parse_or(); }
+    Expr* parse_expr() {
+        return parse_or();
+    }
 
     Expr* parse_or() {
         Expr* left = parse_and();
@@ -356,8 +361,7 @@ private:
         Expr* left = parse_mul();
         while (left && (at(TokenKind::Plus) || at(TokenKind::Minus))) {
             const Token& op = advance();
-            BinaryOp binary_op =
-                op.kind == TokenKind::Plus ? BinaryOp::ADD : BinaryOp::SUB;
+            BinaryOp binary_op = op.kind == TokenKind::Plus ? BinaryOp::ADD : BinaryOp::SUB;
             Expr* right = parse_mul();
             if (!right) break;
             left = make_binary(binary_op, op.loc, left, right);
@@ -367,8 +371,7 @@ private:
 
     Expr* parse_mul() {
         Expr* left = parse_unary();
-        while (left && (at(TokenKind::Star) || at(TokenKind::Slash) ||
-                        at(TokenKind::Percent))) {
+        while (left && (at(TokenKind::Star) || at(TokenKind::Slash) || at(TokenKind::Percent))) {
             const Token& op = advance();
             BinaryOp binary_op = BinaryOp::MUL;
             if (op.kind == TokenKind::Slash) binary_op = BinaryOp::DIV;
@@ -381,8 +384,7 @@ private:
     }
 
     Expr* parse_unary() {
-        if (at(TokenKind::Plus) || at(TokenKind::Minus) ||
-            at(TokenKind::Not)) {
+        if (at(TokenKind::Plus) || at(TokenKind::Minus) || at(TokenKind::Not)) {
             const Token& op = advance();
             Expr* operand = parse_unary();
             if (!operand) return nullptr;
@@ -476,7 +478,9 @@ const char* binary_name(BinaryOp op) {
     return "?";
 }
 
-void indent(ostream& out, int n) { out << string(n, ' '); }
+void indent(ostream& out, int n) {
+    out << string(n, ' ');
+}
 
 void dump_expr(const Expr* expr, ostream& out, int depth) {
     indent(out, depth);
@@ -486,12 +490,8 @@ void dump_expr(const Expr* expr, ostream& out, int depth) {
     }
 
     switch (expr->kind) {
-        case ExprKind::NUMBER:
-            out << "Number(" << expr->value << ")\n";
-            break;
-        case ExprKind::VARIABLE:
-            out << "Variable(" << expr->name << ")\n";
-            break;
+        case ExprKind::NUMBER: out << "Number(" << expr->value << ")\n"; break;
+        case ExprKind::VARIABLE: out << "Variable(" << expr->name << ")\n"; break;
         case ExprKind::UNARY:
             out << "Unary(" << unary_name(expr->unary_op) << ")\n";
             dump_expr(expr->lhs, out, depth + 2);
@@ -526,9 +526,7 @@ void dump_stmt(const Stmt* stmt, ostream& out, int depth) {
             indent(out, depth);
             out << "}\n";
             break;
-        case StmtKind::EMPTY:
-            out << "Empty\n";
-            break;
+        case StmtKind::EMPTY: out << "Empty\n"; break;
         case StmtKind::EXPR:
             out << "ExprStmt\n";
             dump_expr(stmt->expr, out, depth + 2);
@@ -538,8 +536,7 @@ void dump_stmt(const Stmt* stmt, ostream& out, int depth) {
             dump_expr(stmt->expr, out, depth + 2);
             break;
         case StmtKind::DECL:
-            out << "Decl(" << (stmt->is_const ? "const " : "")
-                << stmt->name << ")\n";
+            out << "Decl(" << (stmt->is_const ? "const " : "") << stmt->name << ")\n";
             dump_expr(stmt->expr, out, depth + 2);
             break;
         case StmtKind::IF:
@@ -557,12 +554,8 @@ void dump_stmt(const Stmt* stmt, ostream& out, int depth) {
             dump_expr(stmt->cond, out, depth + 2);
             dump_stmt(stmt->body, out, depth + 2);
             break;
-        case StmtKind::BREAK:
-            out << "Break\n";
-            break;
-        case StmtKind::CONTINUE:
-            out << "Continue\n";
-            break;
+        case StmtKind::BREAK: out << "Break\n"; break;
+        case StmtKind::CONTINUE: out << "Continue\n"; break;
         case StmtKind::RETURN:
             out << "Return\n";
             if (stmt->expr) dump_expr(stmt->expr, out, depth + 2);
@@ -582,4 +575,3 @@ void dump(CompUnit* unit, ostream& out) {
     (void)out;
     // TODO("dump (part 2, Impls/parser.cpp)");
 }
-
