@@ -1,4 +1,4 @@
-// 接口 ②: 语法分析 -> 语义分析 / IR 生成.   负责人: 前端, IR 生成参与评审
+// 接口 ②: 语法分析 -> 语义分析 / IR 生成. 负责人: 前端, IR 生成参与评审.
 //
 // 对应文法 (docs/team/Toy-C语法规范.md, 以官方站点 /docs/reference/grammar 为准):
 //   CompUnit -> FuncDef+                       ToyC 没有全局变量
@@ -11,15 +11,14 @@
 //   Expr     -> 逻辑或 / 逻辑与 / 关系 / 加减 / 乘除模 / 一元 (+ - !) / 基本表达式
 //
 // 设计约定:
-//   * 只有两种节点结构体: Expr 和 Stmt. 每个节点用 kind 字段区分种类,
-//     不同种类只用到其中一部分字段 (见各字段注释), 其余字段保持默认值.
-//     使用方用 switch (e->kind) 分派.
-//   * 节点一律用 new_expr / new_stmt 创建, 用裸指针相互连接.
-//     AST 在编译器运行期间一直存在, 不需要释放 (进程退出时由系统回收).
-//   * 括号、分号不进 AST; 但每个节点都记 loc, 供报错使用, loc 取哪个 Token 见各种类注释.
-//   * 语法允许 `int a;` 省略初值, 此时 expr 为 nullptr; `const int` 一定有初值.
-//   * 赋值是语句不是表达式, 所以 Expr 里没有赋值.
-//   * AST 不保存符号表信息: 语义分析是选做的, IR 生成自己维护作用域, 不依赖语义分析.
+// 只有两种节点结构体 Expr 和 Stmt, 用 kind 字段区分种类, 使用方用 switch (e->kind) 分派.
+// 每个节点只用到与它种类相关的字段, 其余字段保持默认值, 见各字段后面的注释.
+// 节点一律用 new_expr 与 new_stmt 创建, 用裸指针相互连接.
+// AST 在编译期间一直存在, 不需要释放.
+// 括号与分号不进 AST, 但每个节点都记 loc 供报错使用, 取哪个 Token 见各种类后面的注释.
+// 语法允许 `int a;` 省略初值, 此时 expr 为 nullptr; `const int` 一定有初值.
+// 赋值是语句不是表达式, 所以 Expr 里没有赋值.
+// AST 不保存符号表信息: 语义分析是选做的, IR 生成自己维护作用域, 不依赖语义分析.
 #pragma once
 
 #include <ostream>
@@ -31,8 +30,7 @@ using namespace std;
 
 // ---------------------------------------------------------------- 表达式
 
-enum class ExprKind
-{
+enum class ExprKind {
     NUMBER,    // 整数常量          用到: value          loc: 常量 Token
     VARIABLE,  // 变量引用          用到: name           loc: 名字 Token
     UNARY,     // 一元运算 op lhs   用到: unary_op, lhs  loc: 运算符 Token
@@ -40,22 +38,24 @@ enum class ExprKind
     CALL,      // 函数调用          用到: name, args     loc: 函数名 Token
 };
 
-enum class UnaryOp
-{
+enum class UnaryOp {
     PLUS,   // +x
     MINUS,  // -x
     NOT,    // !x, 结果为 0 或 1
 };
 
+// 下面这个 enum 故意让多个值挤在一行。clang-format 没有"每行放几个"的选项，
+// 只能整体跳过。注意标记行后面不能跟任何文字，跟了就不生效。
+// clang-format off
 enum class BinaryOp
 {
     ADD, SUB, MUL, DIV, MOD,  // 算术:  + - * / %
     LT, GT, LE, GE, EQ, NE,   // 关系:  < > <= >= == !=, 结果为 0 或 1
     AND, OR,                  // 逻辑:  && ||, 短路求值, 结果为 0 或 1
 };
+// clang-format on
 
-struct Expr
-{
+struct Expr {
     ExprKind kind = ExprKind::NUMBER;
     SourceLoc loc;
 
@@ -70,8 +70,7 @@ struct Expr
 
 // ---------------------------------------------------------------- 语句
 
-enum class StmtKind
-{
+enum class StmtKind {
     BLOCK,      // { ... }                  用到: stmts, rbrace_loc        loc: '{'
     EMPTY,      // ;                                                        loc: ';'
     EXPR,       // Expr ;                   用到: expr                     loc: 表达式起点
@@ -84,8 +83,7 @@ enum class StmtKind
     RETURN,     // return [Expr] ;          用到: expr (可为空)             loc: 'return'
 };
 
-struct Stmt
-{
+struct Stmt {
     StmtKind kind = StmtKind::EMPTY;
     SourceLoc loc;
 
@@ -106,20 +104,17 @@ struct Stmt
 
 // ---------------------------------------------------------------- 顶层
 
-enum class Type
-{
+enum class Type {
     INT,
     VOID,
 };
 
-struct Param
-{
+struct Param {
     string name;
     SourceLoc loc;  // 形参名 Token
 };
 
-struct FuncDef
-{
+struct FuncDef {
     Type return_type = Type::INT;
     string name;
     SourceLoc loc;              // 函数名 Token
@@ -129,8 +124,7 @@ struct FuncDef
     Stmt* body = nullptr;
 };
 
-struct CompUnit
-{
+struct CompUnit {
     vector<FuncDef*> funcs;  // 源码顺序, 至少一个
     SourceLoc end_loc;            // 文件末尾 (Eof Token) 的位置, "缺少 main" 报这一行
 };

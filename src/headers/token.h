@@ -12,6 +12,9 @@
 #include "diagnostics.h"
 
 
+// 下面这个 enum 故意让多个值挤在一行。clang-format 没有"每行放几个"的选项，
+// 只能整体跳过。注意标记行后面不能跟任何文字，跟了就不生效。
+// clang-format off
 enum class TokenKind {
     // 标识符 / 常量
     Ident,
@@ -30,6 +33,7 @@ enum class TokenKind {
     // 词法错误 (非法字符), 只在 lexer 内部用, 不会出现在 tokenize() 的结果里.
     Error,
 };
+// clang-format on
 
 struct Token {
     TokenKind kind = TokenKind::Eof;
@@ -91,4 +95,3 @@ inline std::string format_token(std::size_t index, const Token& t) {
     line += '"';
     return line;
 }
-

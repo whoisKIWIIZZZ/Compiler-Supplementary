@@ -1,4 +1,6 @@
-// : ./compiler (-token | -ast | -ir | -asm) [-opt] < input.c > output
+// 用法: ./compiler (-token | -ast | -ir | -asm) [-opt] < input.c > output.
+// 源码从 stdin 读, 结果写 stdout, 诊断写 stderr; 成功退出码 0, 输入有错非 0.
+// -opt 还没实现时也必须静默接受, 不能往 stdout 写任何提示.
 #include <cstring>
 #include <iostream>
 #include <iterator>
@@ -35,7 +37,7 @@ int run(int argc, char** argv) {
     if (mode == Mode::None) return usage();
 
     ios::sync_with_stdio(false);
-    
+
     //读cin里的所有东西到source
     const string source((istreambuf_iterator<char>(cin)), istreambuf_iterator<char>());
 
@@ -69,9 +71,6 @@ int run(int argc, char** argv) {
         diags.print_human(cerr);
         return 1;
     }
-
-
-
 }
 
 int main(int argc, char** argv) {

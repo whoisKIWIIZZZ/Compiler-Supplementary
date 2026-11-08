@@ -1,0 +1,58 @@
+# C++ 排版规则。VS Code 的 C/C++ 扩展（ms-vscode.cpptools）保存时直接读这份文件。
+# 基准：大括号跟随语句（Attach）、4 空格缩进、指针符号贴类型、100 列。
+# 项目内若另有 .clang-format，以离源文件最近的那份为准。
+#
+# 注意：clang-format 只能把 enum 整体放进一行，不能"每行放几个枚举值"。
+# 需要保留多值挤一行的 enum，请用
+#     // clang-format off
+#     enum class ... { A, B, C,
+#                      D, E };
+#     // clang-format on
+# 包住，格式化时这段原样不动。
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++17
+
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ContinuationIndentWidth: 4
+ColumnLimit: 100
+
+BreakBeforeBraces: Attach
+AllowShortEnumsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortBlocksOnASingleLine: Never
+AllowShortLambdasOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: true
+
+PointerAlignment: Left
+ReferenceAlignment: Pointer
+SpaceBeforeParens: ControlStatements
+SpaceAfterCStyleCast: false
+SpacesInParentheses: false
+SpacesInSquareBrackets: false
+
+AlignAfterOpenBracket: Align
+AlignOperands: true
+AlignConsecutiveAssignments: false
+AlignConsecutiveDeclarations: false
+AlignTrailingComments:
+  Kind: Leave
+BinPackArguments: true
+BinPackParameters: true
+
+SortIncludes: Never
+IncludeBlocks: Preserve
+ReflowComments: false
+MaxEmptyLinesToKeep: 2
+
+FixNamespaceComments: false
+NamespaceIndentation: None
+IndentCaseLabels: true
+DerivePointerAlignment: false
+KeepEmptyLinesAtTheStartOfBlocks: false
+# 函数定义之间至少空一行
+SeparateDefinitionBlocks: Always

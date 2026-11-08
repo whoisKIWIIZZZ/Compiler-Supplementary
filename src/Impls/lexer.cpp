@@ -1,83 +1,107 @@
 #include "headers/lexer.h"
 using namespace std;
 
-struct scan_res{
+struct scan_res {
     Token tok;
-    int pos,line,col;
+    int pos, line, col;
 };
 
-inline bool isLetter(char ch){ return (ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z');}
-inline bool isDigit(char ch){return ch>='0'&&ch<='9';}
-inline void advance(string_view s,int& p,int& l,int& c){
-    if(s[p]=='\n'){l++;c=1;}
-    else c++;
+inline bool isLetter(char ch) {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+}
+
+inline bool isDigit(char ch) {
+    return ch >= '0' && ch <= '9';
+}
+
+inline void advance(string_view s, int& p, int& l, int& c) {
+    if (s[p] == '\n') {
+        l++;
+        c = 1;
+    } else c++;
     p++;
 }
 
 // 算法 4: 跳过空白与注释, 直接改 p,l,c
-void skipsth(string_view s,int& p,int& l,int& c,Diagnostics& diags){
+void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
     int n = s.length();
-    while(p<n){
+    while (p < n) {
         char ch = s[p];
-        if(ch==' '||ch=='\t'){
-            p++;c++;
-        }else if(ch=='\n'){
-            p++;l++;c=1;
-        }else if(ch=='/'&&p+1<n&&s[p+1]=='/'){
-            while(p<n&&s[p]!='\n'){p++;c++;}
-        }else if(ch=='/'&&p+1<n&&s[p+1]=='*'){
-            SourceLoc st = {l,c};
-            p+=2;c+=2;          // /* 
-            while(p<n&&!(p+1<n&&s[p]=='*'&&s[p+1]=='/')){
-                if(s[p]=='\n'){l++;c=1;}
-                else c++;
+        if (ch == ' ' || ch == '\t') {
+            p++;
+            c++;
+        } else if (ch == '\n') {
+            p++;
+            l++;
+            c = 1;
+        } else if (ch == '/' && p + 1 < n && s[p + 1] == '/') {
+            while (p < n && s[p] != '\n') {
+                p++;
+                c++;
+            }
+        } else if (ch == '/' && p + 1 < n && s[p + 1] == '*') {
+            SourceLoc st = {l, c};
+            p += 2;
+            c += 2;          // /*
+            while (p < n && !(p + 1 < n && s[p] == '*' && s[p + 1] == '/')) {
+                if (s[p] == '\n') {
+                    l++;
+                    c = 1;
+                } else c++;
                 p++;
             }
-            if(p>=n){
-                diags.error(st,"unterminated comment");  
+            if (p >= n) {
+                diags.error(st, "unterminated comment");
                 return;
             }
-            p+=2;c+=2;          // */
-        }else{
+            p += 2;
+            c += 2;          // */
+        } else {
             return;
         }
     }
 }
 
 // [_A-Za-z][_A-Za-z0-9]*
-string scanIdentifier(string_view s,int& p,int& c){
+string scanIdentifier(string_view s, int& p, int& c) {
     int st = p;
-    while(p<(int)s.length()&&(isLetter(s[p])||isDigit(s[p])||s[p]=='_')){p++;c++;}
-    return string(s.substr(st,p-st));
+    while (p < (int)s.length() && (isLetter(s[p]) || isDigit(s[p]) || s[p] == '_')) {
+        p++;
+        c++;
+    }
+    return string(s.substr(st, p - st));
 }
 
 // [0-9]+, 连续的数字整段读成一个 Token
-string scanNum(string_view s,int& p,int& c){
+string scanNum(string_view s, int& p, int& c) {
     int st = p;
-    while(p<(int)s.length()&&isDigit(s[p])){p++;c++;}
-    return string(s.substr(st,p-st));
+    while (p < (int)s.length() && isDigit(s[p])) {
+        p++;
+        c++;
+    }
+    return string(s.substr(st, p - st));
 }
 
 // 超过 2147483648 就不再往下算, 防止 long long 溢出 (2147483648 留给 -2147483648)
-long long value(const string& x){
+long long value(const string& x) {
     long long v = 0;
-    for(char ch:x){
-        v = v*10+(ch-'0');
-        if(v>2147483648LL) return v;
+    for (char ch : x) {
+        v = v * 10 + (ch - '0');
+        if (v > 2147483648LL) return v;
     }
     return v;
 }
 
-TokenKind keyword(const string& x){
-    if(x=="int") return TokenKind::KwInt;
-    if(x=="void") return TokenKind::KwVoid;
-    if(x=="const") return TokenKind::KwConst;
-    if(x=="if") return TokenKind::KwIf;
-    if(x=="else") return TokenKind::KwElse;
-    if(x=="while") return TokenKind::KwWhile;
-    if(x=="break") return TokenKind::KwBreak;
-    if(x=="continue") return TokenKind::KwContinue;
-    if(x=="return") return TokenKind::KwReturn;
+TokenKind keyword(const string& x) {
+    if (x == "int") return TokenKind::KwInt;
+    if (x == "void") return TokenKind::KwVoid;
+    if (x == "const") return TokenKind::KwConst;
+    if (x == "if") return TokenKind::KwIf;
+    if (x == "else") return TokenKind::KwElse;
+    if (x == "while") return TokenKind::KwWhile;
+    if (x == "break") return TokenKind::KwBreak;
+    if (x == "continue") return TokenKind::KwContinue;
+    if (x == "return") return TokenKind::KwReturn;
     return TokenKind::Ident;
 }
 
@@ -90,18 +114,17 @@ TokenKind keyword(const string& x){
 //  14 &(不接受)  15 &&  16 |(不接受)  17 ||
 //  18 (  19 )  20 {  21 }  22 ;  23 ,
 const TokenKind dfa_kind[24] = {
-    TokenKind::Error,
-    TokenKind::Plus, TokenKind::Minus, TokenKind::Star, TokenKind::Slash, TokenKind::Percent,
-    TokenKind::Assign, TokenKind::Eq, TokenKind::Not, TokenKind::Ne,
-    TokenKind::Lt, TokenKind::Le, TokenKind::Gt, TokenKind::Ge,
-    TokenKind::Error, TokenKind::AndAnd, TokenKind::Error, TokenKind::OrOr,
-    TokenKind::LParen, TokenKind::RParen, TokenKind::LBrace, TokenKind::RBrace,
-    TokenKind::Semicolon, TokenKind::Comma,
+    TokenKind::Error,  TokenKind::Plus,    TokenKind::Minus,     TokenKind::Star,
+    TokenKind::Slash,  TokenKind::Percent, TokenKind::Assign,    TokenKind::Eq,
+    TokenKind::Not,    TokenKind::Ne,      TokenKind::Lt,        TokenKind::Le,
+    TokenKind::Gt,     TokenKind::Ge,      TokenKind::Error,     TokenKind::AndAnd,
+    TokenKind::Error,  TokenKind::OrOr,    TokenKind::LParen,    TokenKind::RParen,
+    TokenKind::LBrace, TokenKind::RBrace,  TokenKind::Semicolon, TokenKind::Comma,
 };
 
-int dfa_step(int st,char ch){
-    if(st==0){
-        switch(ch){
+int dfa_step(int st, char ch) {
+    if (st == 0) {
+        switch (ch) {
             case '+': return 1;
             case '-': return 2;
             case '*': return 3;
@@ -122,101 +145,111 @@ int dfa_step(int st,char ch){
         }
         return -1;
     }
-    if(st==6&&ch=='=') return 7;
-    if(st==8&&ch=='=') return 9;
-    if(st==10&&ch=='=') return 11;
-    if(st==12&&ch=='=') return 13;
-    if(st==14&&ch=='&') return 15;
-    if(st==16&&ch=='|') return 17;
+    if (st == 6 && ch == '=') return 7;
+    if (st == 8 && ch == '=') return 9;
+    if (st == 10 && ch == '=') return 11;
+    if (st == 12 && ch == '=') return 13;
+    if (st == 14 && ch == '&') return 15;
+    if (st == 16 && ch == '|') return 17;
     return -1;
 }
 
 // 算法 3: 扫描一个 Token (最长匹配)
-scan_res scanToken(string_view source,int p,int l,int c,Diagnostics& diags){
-    skipsth(source,p,l,c,diags);
+scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) {
+    skipsth(source, p, l, c, diags);
     int n = source.length();
     int start = p;
-    SourceLoc sl = {l,c};
+    SourceLoc sl = {l, c};
     Token tok;
     tok.loc = sl;
-    if(p>=n){
+    if (p >= n) {
         tok.kind = TokenKind::Eof;
-        return {tok,p,l,c};
+        return {tok, p, l, c};
     }
     char ch = source[p];
     //标识符或关键字
-    if(isLetter(ch)||ch=='_'){
-        tok.lexeme = scanIdentifier(source,p,c);
+    if (isLetter(ch) || ch == '_') {
+        tok.lexeme = scanIdentifier(source, p, c);
         tok.kind = keyword(tok.lexeme);
-        return {tok,p,l,c};
+        return {tok, p, l, c};
     }
     //无符号整数
-    if(isDigit(ch)){
-        tok.lexeme = scanNum(source,p,c);
+    if (isDigit(ch)) {
+        tok.lexeme = scanNum(source, p, c);
         tok.kind = TokenKind::IntConst;
         tok.value = value(tok.lexeme);
-        if(tok.value>2147483648LL) diags.error(sl,"integer out of range: "+tok.lexeme);
-        return {tok,p,l,c};
+        if (tok.value > 2147483648LL) diags.error(sl, "integer out of range: " + tok.lexeme);
+        return {tok, p, l, c};
     }
     //运算符和界符: 跑 DFA, 记最后一次接受的位置
     int st = 0;
     bool acc = false;
-    int ast=0,ap=0,al=0,ac=0;
-    while(p<n&&dfa_step(st,source[p])!=-1){
-        st = dfa_step(st,source[p]);
-        advance(source,p,l,c);
-        if(dfa_kind[st]!=TokenKind::Error){
+    int ast = 0, ap = 0, al = 0, ac = 0;
+    while (p < n && dfa_step(st, source[p]) != -1) {
+        st = dfa_step(st, source[p]);
+        advance(source, p, l, c);
+        if (dfa_kind[st] != TokenKind::Error) {
             acc = true;
-            ast=st;ap=p;al=l;ac=c;
+            ast = st;
+            ap = p;
+            al = l;
+            ac = c;
         }
     }
-    if(acc){
-        p=ap;l=al;c=ac;     //回退到最后接受点
+    if (acc) {
+        p = ap;
+        l = al;
+        c = ac;     //回退到最后接受点
         tok.kind = dfa_kind[ast];
-        tok.lexeme = string(source.substr(start,p-start));
-        return {tok,p,l,c};
+        tok.lexeme = string(source.substr(start, p - start));
+        return {tok, p, l, c};
     }
     //非法字符: 报错, 跳过一个字符保证前进
-    diags.error(sl,string("unexpected character ")+source[start]);
-    p=start;l=sl.line;c=sl.column;
-    advance(source,p,l,c);
+    diags.error(sl, string("unexpected character ") + source[start]);
+    p = start;
+    l = sl.line;
+    c = sl.column;
+    advance(source, p, l, c);
     tok.kind = TokenKind::Error;
-    return {tok,p,l,c};
+    return {tok, p, l, c};
 }
 
-bool valid(TokenKind k){
-    return k!=TokenKind::Error;
+bool valid(TokenKind k) {
+    return k != TokenKind::Error;
 }
 
 vector<Token> tokenize(string_view source, Diagnostics& diags) {
     //CRLF / CR 先统一成 LF
     //我不理解opus为什么非要我这么干,但先这样吧
-    string src;int s = source.length();
-    for(int i=0;i<s;i++){
-        if(source[i]=='\r'){
-            src+='\n';
-            if(i+1<s&&source[i+1]=='\n') i++;
-        }else src+=source[i];
+    string src;
+    int s = source.length();
+    for (int i = 0; i < s; i++) {
+        if (source[i] == '\r') {
+            src += '\n';
+            if (i + 1 < s && source[i + 1] == '\n') i++;
+        } else src += source[i];
     }
     source = src;
 
-    int pos=0,line=1,col=1;
-    vector<Token> t ={};
+    int pos = 0, line = 1, col = 1;
+    vector<Token> t = {};
     s = source.length();
-    while(pos<s){
+    while (pos < s) {
         Token tok;
-        auto [to,p,l,c] = scanToken(source,pos,line,col,diags);
-        tok=to;
-        pos=p;line=l;col=c;
-        if(tok.kind == TokenKind::Eof) break;
-        if(valid(tok.kind)){
+        auto [to, p, l, c] = scanToken(source, pos, line, col, diags);
+        tok = to;
+        pos = p;
+        line = l;
+        col = c;
+        if (tok.kind == TokenKind::Eof) break;
+        if (valid(tok.kind)) {
             t.push_back(tok);
         }
     }
     //最后补一个 Eof, 方便 parser 向前看
     Token eof;
     eof.kind = TokenKind::Eof;
-    eof.loc = {line,col};
+    eof.loc = {line, col};
     t.push_back(eof);
     return t;
 }
