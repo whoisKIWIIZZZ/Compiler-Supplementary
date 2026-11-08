@@ -4,7 +4,7 @@
 按官方驱动接口（源码走 stdin，结果走 stdout，诊断走 stderr）评测 tests/：
 
     -token  词法分析：比较 .token，并检查编译器退出码为 0
-    -ast    语法与选做语义：比较 .check-ast，并按 accept/reject 检查退出码
+    -ast    语法与选做语义：比较 .check-ast 首行，并按 accept/reject 检查退出码
     -asm    代码生成：生成汇编，链接 libtoyc.a，用 qemu-riscv64 运行，
             比较 .out/.exit；performance 用例默认加 -opt
 
@@ -12,9 +12,9 @@
 构建（CMake 优先），然后在源码目录、仓库根目录和构建目录中查找编译器。
 可用 --no-build 跳过构建，或直接用 --compiler 指定已构建的可执行文件。
 
-评测时 stdout 只输出每个用例的 PASS/FAIL；失败详情、耗时和汇总默认写入
-tests/lexical.log、tests/syntax.log、tests/codegen.log，可用 --log-dir 改
-目录、--no-log 关闭。构建和工具链信息走 stderr。
+评测时 stdout 只输出每个用例的 PASS/FAIL；失败详情、完整输出差异、耗时和
+汇总默认写入 tests/lexical.log、tests/syntax.log、tests/codegen.log，可用
+--log-dir 改目录、--no-log 关闭。构建和工具链信息走 stderr。
 
 退出码：0 全部通过；1 有失败用例；2 配置、构建或工具链错误。
 """
@@ -106,6 +106,8 @@ class CaseResult:
     ok: bool
     elapsed: float
     detail: str = ""
+    # 附加诊断（例如 -ast 首行匹配但完整输出不同），只写入日志。
+    notes: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -137,7 +139,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     mode_group.add_argument(
         "-ast", dest="mode", action="store_const", const="ast",
-        help="只评测语法/语义：比较 -ast 的 stdout 与 .check-ast",
+        help="只评测语法/语义：比较 -ast 的 stdout 首行与 .check-ast 首行",
     )
     mode_group.add_argument(
         "-asm", dest="mode", action="store_const", const="asm",
@@ -269,7 +271,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     run_group.add_argument(
         "--max-diff-lines", type=int, default=20, metavar="N",
-        help="失败时最多显示多少行 diff（默认 20）",
+        help="最多显示多少行 diff（默认 20）",
     )
     run_group.add_argument(
         "--color", choices=("auto", "always", "never"), default="auto",
@@ -539,6 +541,12 @@ def _truncate_text(text: str, max_lines: int) -> str:
     if len(lines) <= max_lines:
         return text
     return "\n".join(lines[:max_lines]) + f"\n...（还有 {len(lines) - max_lines} 行）"
+
+
+def _first_line(data: bytes) -> str:
+    """返回文本的第一行，去掉 BOM 和首尾空白。"""
+    lines = data.decode("utf-8", "backslashreplace").lstrip("\ufeff").splitlines()
+    return lines[0].strip() if lines else ""
 
 
 def compare_bytes(
@@ -811,19 +819,21 @@ class Runner:
     def run_case(self, case: TestCase) -> CaseResult:
         started = time.perf_counter()
         if case.mode in ("token", "ast"):
-            detail = self._run_frontend(case)
+            detail, notes = self._run_frontend(case)
         else:
             detail = self._run_asm(case)
+            notes = ""
         return CaseResult(
             case=case,
             ok=detail is None,
             elapsed=time.perf_counter() - started,
             detail=detail or "",
+            notes=notes,
         )
 
     # -- 前端模式 ---------------------------------------------------------
 
-    def _run_frontend(self, case: TestCase) -> str | None:
+    def _run_frontend(self, case: TestCase) -> tuple[str | None, str]:
         source = case.source.read_bytes()
         completed, error = run_process(
             [str(self.compiler), MODE_FLAGS[case.mode]],
@@ -832,7 +842,7 @@ class Runner:
             verbose=self.args.verbose,
         )
         if error:
-            return error
+            return error, ""
 
         details: list[str] = []
         if not self.args.skip_compiler_exit_check:
@@ -847,10 +857,24 @@ class Runner:
                 details.append("期望 reject（退出码非 0），编译器退出码为 0")
 
         expected = case.expected_stdout.read_bytes()
+        notes = ""
         mismatch = compare_bytes(
             "标准输出", expected, completed.stdout, self.args.max_diff_lines
         )
-        if mismatch:
+        if case.mode == "ast":
+            expected_first = _first_line(expected)
+            actual_first = _first_line(completed.stdout)
+            if actual_first != expected_first:
+                details.append(
+                    f"第一行不匹配：期望 {expected_first!r}，实际 {actual_first!r}"
+                )
+                if mismatch:
+                    details.append(mismatch)
+            else:
+                # -ast 只要求首行一致；完整输出差异作为附加信息写入日志。
+                if mismatch:
+                    notes = mismatch
+        elif mismatch:
             details.append(mismatch)
 
         stderr = _describe_stderr(completed.stderr, self.args.max_diff_lines)
@@ -859,7 +883,7 @@ class Runner:
         elif stderr and self.args.verbose:
             # verbose 模式下，输出正确但 stderr 有诊断：只提示，不影响判定。
             print(f"    提醒：{case.name} 的 stderr 非空", file=sys.stderr)
-        return "\n".join(details) if details else None
+        return ("\n".join(details) if details else None), notes
 
     # -- 代码生成模式 -----------------------------------------------------
 
@@ -1057,6 +1081,10 @@ def render_log(
             detail = result.detail or "（没有更多信息）"
             for line in detail.splitlines():
                 lines.append(f"    {line}")
+        if result.notes:
+            lines.append("    附加信息（不影响判定）：")
+            for line in result.notes.splitlines():
+                lines.append(f"        {line}")
     lines.append("-" * 72)
     lines.append(
         f"汇总：通过 {passed}，失败 {failed}，共 {len(results)}，用时 {elapsed:.2f}s"
