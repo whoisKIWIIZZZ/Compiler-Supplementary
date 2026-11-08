@@ -1,0 +1,452 @@
+{
+  "generated_at": "2026-10-10T07:40:27.341147+00:00",
+  "inputs_per_source": 3,
+  "performance_sources": 10,
+  "scored_input_count": 30,
+  "runs_per_input": 1,
+  "formula": "all 30 inputs AC: mean(tier(gcc_O2_seconds / student_seconds)) over all 30 inputs; tier(R): R < 0.15: 40, R < 0.30: 60, R < 0.50: 70, R < 0.70: 80, R < 0.80: 90, otherwise: 100; any failed input: 0",
+  "input_design": "workload 50%, 75%, 100%; seed and initial state fixed",
+  "runtime_sha256": "766fb8129022e1986691483a57652afbcfc88bc9b8e5cdcc5af5f916e2dfbc1a",
+  "cases": [
+    {
+      "name": "p01_dead_code",
+      "focus": "死变量、不可达分支和无用循环",
+      "bounds": "x < 4096, state < 8192; x*x+13*x <= 16822260; checksum < 33554432",
+      "source_sha256": "c6b6537a949e0c8be7061c51f4e05b6d60aea112a8c691ebe21fb0f97ccba0f1",
+      "inputs": [
+        {
+          "index": 1,
+          "scale": "small",
+          "workload": 75000000,
+          "input": "75000000 317 19\n",
+          "stdout": "3226749",
+          "return_code": 125,
+          "input_sha256": "221e9014859300b48f5c073bd68972b2f1c2927f0e13f27da39b508924184bcc",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 2,
+          "scale": "medium",
+          "workload": 112500000,
+          "input": "112500000 317 19\n",
+          "stdout": "29964829",
+          "return_code": 29,
+          "input_sha256": "b40ed085615e34c5a2b04b7232a9aa9a8044cd9cd94ed7e14434a4de03f15531",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 3,
+          "scale": "large",
+          "workload": 150000000,
+          "input": "150000000 317 19\n",
+          "stdout": "23148477",
+          "return_code": 189,
+          "input_sha256": "f7ed4c1521e642df5bf294559989a7adc56991e563f430ba997c3b28112e49a9",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        }
+      ]
+    },
+    {
+      "name": "p02_cross_block_cse",
+      "focus": "跨基本块公共子表达式与数据流合并",
+      "bounds": "x,y < 8192; divisor in [1,31]; state < 65536; |state+a+b| < 135000000; checksum < 536870912",
+      "source_sha256": "eccddd3daacd32c93076cf923d8cd9f36ca59d4092adf80a1682fcaeea63244a",
+      "inputs": [
+        {
+          "index": 1,
+          "scale": "small",
+          "workload": 30000000,
+          "input": "30000000 173 23\n",
+          "stdout": "80838701",
+          "return_code": 45,
+          "input_sha256": "b1509e7f9925de57d2ec6c051a5e181d13eb15dc2ef6e2d047f129e140dc72de",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 2,
+          "scale": "medium",
+          "workload": 45000000,
+          "input": "45000000 173 23\n",
+          "stdout": "425857005",
+          "return_code": 237,
+          "input_sha256": "9143336118a2c93bdcc5c03d3718e294fea3ea35d5fb8b0ee48f4e406ce01095",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 3,
+          "scale": "large",
+          "workload": 60000000,
+          "input": "60000000 173 23\n",
+          "stdout": "224231341",
+          "return_code": 173,
+          "input_sha256": "1cffc2d80d020c5251c6cc3eecdf5a47aca641fb31c065e7c814f733cf327f30",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        }
+      ]
+    },
+    {
+      "name": "p03_loop_invariant",
+      "focus": "内联暴露循环不变量并外提",
+      "bounds": "seed < 4096, state < 8192; stable intermediate < 17000000; inner update < 30000; checksum < 33554432",
+      "source_sha256": "facce71fc8097d21f504bbe9f862adc7b00baf1ab8fb63455347f63e64b86dcb",
+      "inputs": [
+        {
+          "index": 1,
+          "scale": "small",
+          "workload": 16000,
+          "input": "16000 317 11\n",
+          "stdout": "30940120",
+          "return_code": 216,
+          "input_sha256": "ebf44062269206590ef5af45555ec87412310980e993d7766e97db8ccbd8fd4d",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 2,
+          "scale": "medium",
+          "workload": 24000,
+          "input": "24000 317 11\n",
+          "stdout": "2638655",
+          "return_code": 63,
+          "input_sha256": "67820d92a304a2bef01b8ba2f22706d3b1ede67bd742d8472d47c8046f1cc3d6",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 3,
+          "scale": "large",
+          "workload": 32000,
+          "input": "32000 317 11\n",
+          "stdout": "30367667",
+          "return_code": 179,
+          "input_sha256": "d4190a7645ed2d3e6b6ef6d2aa08133917caf8b354836baa9c0663a6b4107be4",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        }
+      ]
+    },
+    {
+      "name": "p04_induction_strength",
+      "focus": "派生归纳变量与乘加强度削减",
+      "bounds": "state < 4096; i < 10000000; for blocks <= 64, every arithmetic intermediate < 401000000; checksum < 4194368",
+      "source_sha256": "9cb49bbf5693e3b1fe94dec4cddf9752cfea15bbe177dc0c1cfa9efb54fcb8fb",
+      "inputs": [
+        {
+          "index": 1,
+          "scale": "small",
+          "workload": 6,
+          "input": "6 317 37\n",
+          "stdout": "300038",
+          "return_code": 6,
+          "input_sha256": "c1a5aeb97d27bb762a29c60da5e2c1edca95ce04193e51b373c325fb8242819f",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 2,
+          "scale": "medium",
+          "workload": 9,
+          "input": "9 317 37\n",
+          "stdout": "1545225",
+          "return_code": 9,
+          "input_sha256": "4f5d28f85ed70cf0e074511bc924f39120afdb37f2ec2a8d32198040318a1247",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 3,
+          "scale": "large",
+          "workload": 12,
+          "input": "12 317 37\n",
+          "stdout": "2135052",
+          "return_code": 12,
+          "input_sha256": "85d76f4733ecc01f12a95e400bca66b994166405efaa6bd961b956416eefdabe",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        }
+      ]
+    },
+    {
+      "name": "p05_loop_unswitch",
+      "focus": "循环内不变分支外提与循环版本化",
+      "bounds": "seed < 8192, state < 4096; all updates < 310000; checksum < 33554432",
+      "source_sha256": "a9208df862f9d62bed65321887e1dd379dd49e8e867488139598b6498c80f89e",
+      "inputs": [
+        {
+          "index": 1,
+          "scale": "small",
+          "workload": 24,
+          "input": "24 493 13\n",
+          "stdout": "14886876",
+          "return_code": 220,
+          "input_sha256": "f5a261da6de8a4693d83262a7eb4c3e5af5310821b4c0372b0ee3e3770be592a",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 2,
+          "scale": "medium",
+          "workload": 36,
+          "input": "36 493 13\n",
+          "stdout": "30671499",
+          "return_code": 139,
+          "input_sha256": "dc1737d98ed3dcd1b39787ed48eaa41ee3ebc79e0e21935b27ddef40aff139e7",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 3,
+          "scale": "large",
+          "workload": 48,
+          "input": "48 493 13\n",
+          "stdout": "19183388",
+          "return_code": 28,
+          "input_sha256": "0ab706695971baf3391d37b6a1f298677281fcaeb4c9b6f6833dc79a34a0ceb9",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        }
+      ]
+    },
+    {
+      "name": "p06_inline_calls",
+      "focus": "多层小函数内联与调用后表达式化简",
+      "bounds": "x < 2048, state < 32768; helper inputs |a| <= 2047, |b| <= 1023; all helper arithmetic |value| < 20000; checksum < 67108864",
+      "source_sha256": "51fda6ae571ec4aefc5e3f97f00ec2566f11aa94dee050fa9cf6eaa09605eaa0",
+      "inputs": [
+        {
+          "index": 1,
+          "scale": "small",
+          "workload": 30000000,
+          "input": "30000000 877 193\n",
+          "stdout": "57794285",
+          "return_code": 237,
+          "input_sha256": "cad1127bcf70737248217cbfdb8b9fd60990f63554eea45f6a2d64940b56e12a",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 2,
+          "scale": "medium",
+          "workload": 45000000,
+          "input": "45000000 877 193\n",
+          "stdout": "37588141",
+          "return_code": 173,
+          "input_sha256": "2572e16b9d0aa47d8b62e6009d48ec7e14e7d2d02128a9adf34c337adccd1041",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 3,
+          "scale": "large",
+          "workload": 60000000,
+          "input": "60000000 877 193\n",
+          "stdout": "8186477",
+          "return_code": 109,
+          "input_sha256": "3afaee3d4c1851e80d7fe834f2d095b066ba8a16b547488e160abcdf42ef453b",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        }
+      ]
+    },
+    {
+      "name": "p07_tail_recursion",
+      "focus": "尾递归转循环与后续归纳变量、寄存器优化",
+      "bounds": "seed < 4096, state < 8192; recursion depth <= 288; next intermediate < 46000; checksum < 33554432",
+      "source_sha256": "719b2ebbb10da287ebf25e6420f054f9ad71e7f447d7bd997dd658cc2b564808",
+      "inputs": [
+        {
+          "index": 1,
+          "scale": "small",
+          "workload": 300000,
+          "input": "300000 703 19\n",
+          "stdout": "1302786",
+          "return_code": 2,
+          "input_sha256": "8d8191d70081b58523d6ea5aab19ea5d68051d7fe1d1bce15cb154a4f9e75ec8",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 2,
+          "scale": "medium",
+          "workload": 450000,
+          "input": "450000 703 19\n",
+          "stdout": "29585169",
+          "return_code": 17,
+          "input_sha256": "cdfb033b6fe3553c80eda8f4b2c6c3fd559e37a5b0b6cbca1adbe309541d669e",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 3,
+          "scale": "large",
+          "workload": 600000,
+          "input": "600000 703 19\n",
+          "stdout": "875833",
+          "return_code": 57,
+          "input_sha256": "76b87b4f62e8a780e758478c39d5dcdb2331ae9dfe4543f3a265ca8adf8b84e0",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        }
+      ]
+    },
+    {
+      "name": "p08_register_pressure",
+      "focus": "16 个旧状态与 16 个新状态的同时活跃和溢出寄存器分配",
+      "bounds": "a0..a15 < 4096; update < 76000; oldmix <= 556920; trace < 65536; checksum < 536870912",
+      "source_sha256": "47d952e09ddc844b85b4327cedb28f3bea7def79ae9d44661fd74b9247cd71bb",
+      "inputs": [
+        {
+          "index": 1,
+          "scale": "small",
+          "workload": 6000000,
+          "input": "6000000 911 13\n",
+          "stdout": "346071813",
+          "return_code": 5,
+          "input_sha256": "3df36ce3c81e1c8932f9a0b9baee712c1a4522c75fa6df6bb007264c6b9138dc",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 2,
+          "scale": "medium",
+          "workload": 9000000,
+          "input": "9000000 911 13\n",
+          "stdout": "396404293",
+          "return_code": 69,
+          "input_sha256": "35cc96fa6b7dc2435f2f454b1359a80f31e80a0c426e8b32585e11b840676bf0",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 3,
+          "scale": "large",
+          "workload": 12000000,
+          "input": "12000000 911 13\n",
+          "stdout": "144745861",
+          "return_code": 133,
+          "input_sha256": "dd22008e2d3a949e4cbc34b905b65704f07cd62bb7ec2193a159cb44f300914c",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        }
+      ]
+    },
+    {
+      "name": "p09_branch_short_circuit",
+      "focus": "动态分支、短路求值和有条件的安全除法",
+      "bounds": "x < 16384, state < 8192; d in [-8,8], division guarded by d != 0; every update < 1800000; checksum < 134217728",
+      "source_sha256": "26534e3a2bcb48c88321b057803381ee2c2eeb02acd1320760632d76fb9c975e",
+      "inputs": [
+        {
+          "index": 1,
+          "scale": "small",
+          "workload": 12000000,
+          "input": "12000000 317 193\n",
+          "stdout": "107416125",
+          "return_code": 61,
+          "input_sha256": "2e63a25ff3e5cad355dc8627c8e5057c2edaf78f8011c0f19d58ebb6afe4b919",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 2,
+          "scale": "medium",
+          "workload": 18000000,
+          "input": "18000000 317 193\n",
+          "stdout": "7614141",
+          "return_code": 189,
+          "input_sha256": "5b57c358a45695ffe96cbfe57b75d1eb8b6182bf3c02f26acedd759662eeb0c1",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 3,
+          "scale": "large",
+          "workload": 24000000,
+          "input": "24000000 317 193\n",
+          "stdout": "65721149",
+          "return_code": 61,
+          "input_sha256": "d95f7509117440a21c58645db1e0eaaa1b42abbc30011e1416400bc3ae5a0848",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        }
+      ]
+    },
+    {
+      "name": "p10_integer_strength",
+      "focus": "有符号常量除模与线性表达式强度削减",
+      "bounds": "acc < 65521; step input acc in [-32760,32760], index in [-512,511]; every step intermediate |value| < 2080000; checksum < 67108864",
+      "source_sha256": "0149069850f6ec0489a441532aa585ceb70c409b3061639d4f57e2b3b6884567",
+      "inputs": [
+        {
+          "index": 1,
+          "scale": "small",
+          "workload": 15000000,
+          "input": "15000000 271 12345\n",
+          "stdout": "56545728",
+          "return_code": 192,
+          "input_sha256": "c21d2770d836ac645be282e6479d0c0a0973662235ea7a4f73732a399a991781",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 2,
+          "scale": "medium",
+          "workload": 22500000,
+          "input": "22500000 271 12345\n",
+          "stdout": "50265760",
+          "return_code": 160,
+          "input_sha256": "6b1bd310048600d24ddf288e12d8b0f852c2dcf5b7a162bba0061deda410acca",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        },
+        {
+          "index": 3,
+          "scale": "large",
+          "workload": 30000000,
+          "input": "30000000 271 12345\n",
+          "stdout": "62555008",
+          "return_code": 128,
+          "input_sha256": "328559037d6eb17dc5c40df9e54bb6757f8b10824f6beefa2865df8d54743b20",
+          "native_ubsan": "PASS",
+          "riscv_gcc": "PASS",
+          "test_compiler": "PASS"
+        }
+      ]
+    }
+  ]
+}
