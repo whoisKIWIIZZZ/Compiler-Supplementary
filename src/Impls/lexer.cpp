@@ -51,14 +51,10 @@ string scanIdentifier(string_view s,int& p,int& c){
     return string(s.substr(st,p-st));
 }
 
-// 0|[1-9][0-9]* 
-//012 会切成 0 和 12,这合法吗?
+// [0-9]+, 连续的数字整段读成一个 Token
 string scanNum(string_view s,int& p,int& c){
     int st = p;
-    if(s[p]=='0'){p++;c++; return "0";}
-    else{
-        while(p<(int)s.length()&&isDigit(s[p])){p++;c++;}
-    }
+    while(p<(int)s.length()&&isDigit(s[p])){p++;c++;}
     return string(s.substr(st,p-st));
 }
 
