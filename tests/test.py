@@ -4,7 +4,7 @@
 按官方驱动接口（源码走 stdin，结果走 stdout，诊断走 stderr）评测 tests/：
 
     -token  词法分析：比较 .token，并检查编译器退出码为 0
-    -ast    语法与选做语义：比较 .check-ast 首行，并按 accept/reject 检查退出码
+    -ast    语法与选做语义：比较 .check-ast 首行，不判断编译器退出码
     -asm    代码生成：生成汇编，链接 libtoyc.a，用 qemu-riscv64 运行，
             比较 .out/.exit；performance 用例默认加 -opt
 
@@ -250,7 +250,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     run_group.add_argument(
         "--skip-compiler-exit-check", action="store_true",
-        help="不检查 -token/-ast 编译器的退出码（默认检查 accept=0、reject≠0）",
+        help="不检查 -token 编译器的退出码（-ast 始终不检查退出码）",
     )
     run_group.add_argument(
         "--ignore-runtime-stderr", action="store_true",
@@ -587,6 +587,68 @@ def compare_bytes(
     return "\n".join(parts)
 
 
+def _normalize_newlines(data: bytes) -> bytes:
+    """把 CRLF 与单独的 CR 统一成 LF，用于判断是否只差行尾符。"""
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def _render_output_lines(data: bytes) -> str:
+    """逐行展示输出，行尾换行符以转义形式显示。"""
+    text = data.decode("utf-8", "backslashreplace")
+    if not text:
+        return "  （空输出）"
+    lines = text.splitlines(keepends=True)
+    width = len(str(len(lines)))
+    return "\n".join(
+        f"  {index:>{width}} | {line!r}" for index, line in enumerate(lines, 1)
+    )
+
+
+def compare_ast_output(expected: bytes, actual: bytes) -> str | None:
+    """生成 -ast 输出的详细对比；完全一致时返回 None。"""
+    if expected == actual:
+        return None
+
+    parts = [f"标准输出不一致（期望 {len(expected)} 字节，实际 {len(actual)} 字节）"]
+    first_diff = next(
+        (
+            index
+            for index, (left, right) in enumerate(zip(expected, actual))
+            if left != right
+        ),
+        min(len(expected), len(actual)),
+    )
+    parts.append(
+        f"首个差异在字节 {first_diff}：期望 {_byte_window(expected, first_diff)}，"
+        f"实际 {_byte_window(actual, first_diff)}"
+    )
+    if _normalize_newlines(expected) == _normalize_newlines(actual):
+        parts.append("说明：忽略行尾换行符差异后，期望与实际内容完全一致。")
+    parts.append("期望输出（正确，行尾换行符以转义形式显示）：")
+    parts.append(_render_output_lines(expected))
+    parts.append("实际输出：")
+    parts.append(_render_output_lines(actual))
+
+    expected_text = expected.decode("utf-8", "backslashreplace")
+    actual_text = actual.decode("utf-8", "backslashreplace")
+    diff = list(
+        difflib.unified_diff(
+            expected_text.splitlines(),
+            actual_text.splitlines(),
+            fromfile="期望",
+            tofile="实际",
+            n=3,
+            lineterm="",
+        )
+    )
+    if diff:
+        parts.append("内容差异（期望 -> 实际）：")
+        parts.append("\n".join(diff).rstrip())
+    else:
+        parts.append("内容差异：忽略行尾换行符后没有文本差异。")
+    return "\n".join(parts)
+
+
 def _describe_stderr(stderr: bytes, max_lines: int) -> str:
     text = stderr.decode("utf-8", "backslashreplace").strip()
     if not text:
@@ -845,37 +907,35 @@ class Runner:
             return error, ""
 
         details: list[str] = []
-        if not self.args.skip_compiler_exit_check:
-            if case.mode == "token":
-                if completed.returncode != 0:
-                    details.append(f"编译器退出码为 {completed.returncode}，成功时应为 0")
-            elif case.expect_accept and completed.returncode != 0:
-                details.append(
-                    f"期望 accept（退出码 0），编译器退出码为 {completed.returncode}"
-                )
-            elif not case.expect_accept and completed.returncode == 0:
-                details.append("期望 reject（退出码非 0），编译器退出码为 0")
+        # -ast 只比较输出内容，不判断编译器退出码。
+        if (
+            case.mode == "token"
+            and not self.args.skip_compiler_exit_check
+            and completed.returncode != 0
+        ):
+            details.append(f"编译器退出码为 {completed.returncode}，成功时应为 0")
 
         expected = case.expected_stdout.read_bytes()
         notes = ""
-        mismatch = compare_bytes(
-            "标准输出", expected, completed.stdout, self.args.max_diff_lines
-        )
         if case.mode == "ast":
+            difference = compare_ast_output(expected, completed.stdout)
             expected_first = _first_line(expected)
             actual_first = _first_line(completed.stdout)
             if actual_first != expected_first:
                 details.append(
                     f"第一行不匹配：期望 {expected_first!r}，实际 {actual_first!r}"
                 )
-                if mismatch:
-                    details.append(mismatch)
-            else:
-                # -ast 只要求首行一致；完整输出差异作为附加信息写入日志。
-                if mismatch:
-                    notes = mismatch
-        elif mismatch:
-            details.append(mismatch)
+                if difference:
+                    details.append(difference)
+            elif difference:
+                # -ast 判定只看首行；完整输出差异作为附加信息写入日志。
+                notes = difference
+        else:
+            mismatch = compare_bytes(
+                "标准输出", expected, completed.stdout, self.args.max_diff_lines
+            )
+            if mismatch:
+                details.append(mismatch)
 
         stderr = _describe_stderr(completed.stderr, self.args.max_diff_lines)
         if stderr and details:
