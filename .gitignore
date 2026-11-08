@@ -1,0 +1,4 @@
+build/
+cmake-build-*/
+third_party/toyc/libtoyc.a
+*.o
