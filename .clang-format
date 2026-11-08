@@ -21,7 +21,7 @@ ColumnLimit: 100
 
 BreakBeforeBraces: Attach
 AllowShortEnumsOnASingleLine: true
-AllowShortFunctionsOnASingleLine: Inline
+AllowShortFunctionsOnASingleLine: Empty
 AllowShortBlocksOnASingleLine: Never
 AllowShortLambdasOnASingleLine: All
 AllowShortIfStatementsOnASingleLine: AllIfsAndElse
@@ -54,3 +54,5 @@ NamespaceIndentation: None
 IndentCaseLabels: true
 DerivePointerAlignment: false
 KeepEmptyLinesAtTheStartOfBlocks: false
+# 函数定义之间至少空一行
+SeparateDefinitionBlocks: Always
