@@ -1,66 +1,22 @@
 #!/usr/bin/env python3
 """ToyC 编译器统一测试驱动。
 
-这个脚本解决一件事：按官方驱动接口（源码走 stdin，结果走 stdout）依次评测
-tests/ 下的词法、语法/语义、代码生成三类用例，并给出可读的通过/失败报告。
+按官方驱动接口（源码走 stdin，结果走 stdout，诊断走 stderr）评测 tests/：
 
-三种模式与用例的对应关系：
+    -token  词法分析：比较 .token，并检查编译器退出码为 0
+    -ast    语法与选做语义：比较 .check-ast，并按 accept/reject 检查退出码
+    -asm    代码生成：生成汇编，链接 libtoyc.a，用 qemu-riscv64 运行，
+            比较 .out/.exit；performance 用例默认加 -opt
 
-    -token  tests/lexical/**.c             比较 stdout 与同名 .token
-    -ast    tests/syntax/**.c              比较 stdout 与同名 .check-ast，
-                                           并按 accept/reject 检查编译器退出码
-    -asm    tests/codegen/functional/**.c  用 -asm 生成汇编，链接 libtoyc.a，
-            tests/codegen/performance/**.c 用 qemu-riscv64 运行，比较 .out、.exit
-                                           性能用例默认多传一个 -opt
+默认情况下，未指定 --compiler 时若找到 CMakeLists.txt 或 Makefile 就自动
+构建（CMake 优先），然后在源码目录、仓库根目录和构建目录中查找编译器。
+可用 --no-build 跳过构建，或直接用 --compiler 指定已构建的可执行文件。
 
-上游构建接口（CMake / Make）：
+评测时 stdout 只输出每个用例的 PASS/FAIL；失败详情、耗时和汇总默认写入
+tests/lexical.log、tests/syntax.log、tests/codegen.log，可用 --log-dir 改
+目录、--no-log 关闭。构建和工具链信息走 stderr。
 
-    未指定 --compiler 时，脚本先找构建配置并自动构建：
-
-        1. 有 CMakeLists.txt → cmake -S <源码目录> -B build
-                              cmake --build build
-        2. 没有 CMake 但有 Makefile → make
-        3. 都没有 → 不构建，直接查找已存在的编译器
-
-    构建后依次查找 build/compiler、compiler、build/toyc、toyc、bin/compiler、
-    bin/toyc，并额外在 --build-dir 下查找。可用 --build-system 强制指定
-    cmake/make/none，或直接用 --compiler 指向已构建好的编译器。构建命令、
-    链接器、模拟器和运行时库均可通过命令行参数或环境变量覆盖，见 ``--help``。
-
-    在 Makefile 里接入时建议这样写（``--no-build`` 避免重复构建）：
-
-        test: all
-        \tpython3 tests/test.py --no-build
-        test-token: all
-        \tpython3 tests/test.py -token --no-build
-        test-ast: all
-        \tpython3 tests/test.py -ast --no-build
-        test-asm: all
-        \tpython3 tests/test.py -asm --no-build
-
-用法：
-
-    python3 tests/test.py                  # 依次跑三类
-    python3 tests/test.py -token           # 只跑词法
-    python3 tests/test.py -ast             # 只跑语法与选做语义
-    python3 tests/test.py -asm             # 功能 + 性能，性能默认加 -opt
-    python3 tests/test.py -asm --no-opt    # 性能用例也不加 -opt
-    python3 tests/test.py -asm tests/codegen/functional/f01_minimal.c
-    python3 tests/test.py -token -v --keep # 保留汇编与可执行文件
-
-输出与日志：
-
-    stdout 只输出每个用例的 PASS/FAIL 结果；失败详情、耗时与汇总全部
-    写入 tests/ 下的固定日志文件：
-
-        -token → tests/lexical.log
-        -ast   → tests/syntax.log
-        -asm   → tests/codegen.log
-
-    日志包含编译器路径、逐用例结果与失败详情，便于事后排查；用 --log-dir
-    改变输出目录，--no-log 关闭日志。构建与工具链信息走 stderr。
-
-退出码：0 全部通过；1 有失败用例；2 构建、配置或工具链错误。
+退出码：0 全部通过；1 有失败用例；2 配置、构建或工具链错误。
 """
 
 from __future__ import annotations
@@ -107,7 +63,8 @@ DEFAULT_ROOTS = {
     "asm": [TESTS_ROOT / "codegen" / "functional", TESTS_ROOT / "codegen" / "performance"],
 }
 
-# make 之后按这个顺序找编译器，可用 --compiler 覆盖。
+# 构建后在源码目录、仓库根目录和构建目录中按此顺序查找编译器；
+# --compiler 可直接指定，跳过这里的查找。
 COMPILER_CANDIDATES = (
     "build/compiler",
     "compiler",
@@ -123,7 +80,7 @@ LINK_FLAGS = ("-march=rv64gc", "-mabi=lp64d", "-nostdlib", "-static")
 
 
 class DiscoveryError(Exception):
-    """测试数据不成对、期望文件格式错误等，属于配置问题。"""
+    """测试用例或期望文件配置有误，例如文件缺失、格式错误。"""
 
 
 @dataclass(frozen=True)
@@ -414,7 +371,10 @@ def _number_suffixes(source: Path) -> list[tuple[str, Path, Path, Path]]:
 def build_cases_for_source(
     mode: str, source: Path, opt_option: bool | None
 ) -> list[TestCase]:
-    """为一个 .c 源文件找出对应的期望输出；找不到时抛 DiscoveryError。"""
+    """为一个 .c 源文件构造一个或多个测试用例。
+
+    期望文件缺失或格式错误时抛出 DiscoveryError。
+    """
     if mode == "token":
         expected = source.with_suffix(".token")
         if not expected.is_file():
@@ -446,7 +406,8 @@ def build_cases_for_source(
     cases: list[TestCase] = []
     plain_in = source.with_suffix(".in")
     if plain_in.is_file():
-        # 默认按功能用例处理，只有确实位于 performance 目录下才加 -opt。
+        # 默认按功能用例处理；未显式指定 --opt/--no-opt 时，只有
+        # performance 目录下的用例加 -opt。
         suite = "performance" if "performance" in source.parts else "functional"
         out_path = source.with_suffix(".out")
         exit_path = source.with_suffix(".exit")
@@ -487,7 +448,7 @@ def build_cases_for_source(
 
 
 def collect_cases(
-    mode: str, roots: Iterable[str], opt_option: bool | None
+    mode: str, roots: Iterable[str | Path], opt_option: bool | None
 ) -> tuple[list[TestCase], list[str], list[str]]:
     """按模式收集用例，返回 (用例, 错误, 警告)。"""
     cases: list[TestCase] = []
@@ -536,7 +497,11 @@ def run_process(
     cwd: Path | None = None,
     verbose: bool = False,
 ) -> tuple[subprocess.CompletedProcess[bytes] | None, str | None]:
-    """执行命令并捕获输出；超时或无法执行时返回错误说明。"""
+    """执行命令并捕获输出。
+
+    成功启动时返回 ``(CompletedProcess, None)``；超时、找不到命令或其他
+    OSError 时返回 ``(None, 错误说明)``。
+    """
     if verbose:
         print(
             f"    $ {' '.join(str(part) for part in command)}",
@@ -632,7 +597,10 @@ def die(message: str, code: int = 2) -> None:
 
 
 def _which_or_path(value: str, label: str, flag: str) -> str:
-    """把命令名解析成可执行路径；绝对/相对路径必须真实存在。"""
+    """把工具名或显式路径解析成可执行文件路径。
+
+    显式路径必须真实存在且可执行；裸命令名交给 PATH 查找。
+    """
     candidate = Path(value).expanduser()
     looks_like_path = candidate.is_absolute() or candidate.parent != Path(".")
     if looks_like_path:
@@ -655,7 +623,7 @@ def find_makefile(directory: Path) -> Path | None:
 
 
 def _print_build_output(output: bytes | str | None) -> None:
-    """构建失败时把完整输出写到 stderr，避免污染 stdout。"""
+    """把构建命令捕获的输出写到 stderr，避免污染 stdout。"""
     if not output:
         return
     if isinstance(output, bytes):
@@ -715,7 +683,8 @@ def run_cmake(args: argparse.Namespace, source_dir: Path) -> None:
     build_dir = Path(args.build_dir).expanduser().resolve()
     build_dir.mkdir(parents=True, exist_ok=True)
 
-    # 先配置再构建；用户显式给出的 -DCMAKE_BUILD_TYPE 优先于默认 Release。
+    # 先配置再构建；通过 --cmake-arg 显式给出的 -DCMAKE_BUILD_TYPE
+    # 优先于默认 Release。
     configure = [cmake, "-S", str(source_dir), "-B", str(build_dir)]
     if not any(arg.startswith("-DCMAKE_BUILD_TYPE") for arg in args.cmake_arg):
         configure.append("-DCMAKE_BUILD_TYPE=Release")
@@ -737,7 +706,7 @@ def run_cmake(args: argparse.Namespace, source_dir: Path) -> None:
 
 
 def detect_build_system(args: argparse.Namespace, source_dir: Path) -> str | None:
-    """返回 cmake / make；没有可用构建配置时返回 None。"""
+    """返回 cmake / make；没有可用构建配置或指定 none 时返回 None。"""
     if args.build_system != "auto":
         return None if args.build_system == "none" else args.build_system
     if (source_dir / "CMakeLists.txt").is_file():
@@ -757,7 +726,7 @@ def run_build(args: argparse.Namespace, source_dir: Path, system: str) -> None:
 
 
 def prepare_compiler(args: argparse.Namespace) -> Path:
-    """按上游 CMake/Make 约定构建并定位编译器。"""
+    """按需构建并定位编译器，返回可执行文件路径。"""
     source_dir = Path(args.source_dir).expanduser().resolve()
     build_dir = Path(args.build_dir).expanduser().resolve()
 
@@ -815,7 +784,7 @@ def prepare_compiler(args: argparse.Namespace) -> Path:
 
 
 class Runner:
-    """执行单个用例，持有工具链与超时配置。"""
+    """执行单个测试用例；持有编译器、工具链和运行参数。"""
 
     def __init__(self, args: argparse.Namespace, compiler: Path, needs_toolchain: bool):
         self.args = args
@@ -888,7 +857,7 @@ class Runner:
         if stderr and details:
             details.append(f"stderr：\n{stderr}")
         elif stderr and self.args.verbose:
-            # 输出正确但 stderr 有诊断：只提示，不影响判定。
+            # verbose 模式下，输出正确但 stderr 有诊断：只提示，不影响判定。
             print(f"    提醒：{case.name} 的 stderr 非空", file=sys.stderr)
         return "\n".join(details) if details else None
 
