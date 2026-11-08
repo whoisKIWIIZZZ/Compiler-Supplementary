@@ -84,6 +84,17 @@ private:
         }
     }
 
+    size_t error_count() const { return diags.all().size(); }
+
+    // 表达式已报错时直接同步到语句边界，避免同一错误再触发缺少分号。
+    void finish_stmt(size_t before) {
+        if (error_count() > before) {
+            sync();
+        } else if (!expect(TokenKind::Semicolon, "Lack of ';'")) {
+            sync();
+        }
+    }
+
     FuncDef* parse_func() {
         const Token& type_tok = advance();
         auto* fn = new FuncDef;
@@ -202,15 +213,17 @@ private:
     Stmt* parse_return() {
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::RETURN, keyword.loc);
+        size_t before = error_count();
         if (!at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
             !at(TokenKind::Eof)) {
             stmt->expr = parse_expr();
         }
-        if (!expect(TokenKind::Semicolon, "Lack of ';'")) sync();
+        finish_stmt(before);
         return stmt;
     }
 
     Stmt* parse_decl() {
+        size_t before = error_count();
         bool is_const = match(TokenKind::KwConst);
         expect(TokenKind::KwInt, "Lack of 'int'");
 
@@ -232,7 +245,7 @@ private:
         } else if (is_const) {
             error("Lack of '='");
         }
-        if (!expect(TokenKind::Semicolon, "Lack of ';'")) sync();
+        finish_stmt(before);
         return stmt;
     }
 
@@ -241,8 +254,9 @@ private:
         advance();  // '='
         auto* stmt = new_stmt(StmtKind::ASSIGN, name.loc);
         stmt->name = name.lexeme;
+        size_t before = error_count();
         stmt->expr = parse_expr();
-        if (!expect(TokenKind::Semicolon, "Lack of ';'")) sync();
+        finish_stmt(before);
         return stmt;
     }
 
@@ -263,20 +277,33 @@ private:
     Stmt* parse_while() {
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::WHILE, keyword.loc);
-        expect(TokenKind::LParen, "Lack of '('");
+        bool has_lparen = expect(TokenKind::LParen, "Lack of '('");
         if (!at(TokenKind::RParen) && !at(TokenKind::LBrace) &&
             !at(TokenKind::Eof)) {
             stmt->cond = parse_expr();
         }
         expect(TokenKind::RParen, "Lack of ')'");
+
+        // 缺少左括号时条件已不可靠，同步到语句边界，避免把后续语句当作循环体。
+        if (!has_lparen) {
+            if (at(TokenKind::LBrace)) {
+                stmt->body = parse_block();
+            } else {
+                sync();
+                stmt->body = new_stmt(StmtKind::EMPTY, cur().loc);
+            }
+            return stmt;
+        }
+
         stmt->body = parse_stmt();
         return stmt;
     }
 
     Stmt* parse_expr_stmt() {
         auto* stmt = new_stmt(StmtKind::EXPR, cur().loc);
+        size_t before = error_count();
         stmt->expr = parse_expr();
-        if (!expect(TokenKind::Semicolon, "Lack of ';'")) sync();
+        finish_stmt(before);
         return stmt;
     }
 
