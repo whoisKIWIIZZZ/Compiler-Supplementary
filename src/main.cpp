@@ -19,6 +19,7 @@
 using namespace std;
 enum class Mode { None, Token, Ast, Ir, Asm };
 
+/*  打印用法到 stderr, 返回退出码 2, 供参数错误时直接返回. */
 int usage() {
     cerr << "usage: compiler (-token | -ast | -ir | -asm) [-opt] < input.c\n";
     return 2;
@@ -46,7 +47,7 @@ int run(int argc, char** argv) {
 
     Diagnostics diags;
 
-    // pt1->fy
+    // pt1->fy: 以下是第一部分的调用, 到 -token 分支为止.
     const vector<Token> tokens = tokenize(source, diags);
     if (mode == Mode::Token) {
         // 词法错误只写 stderr, 合法 Token 照常写到 stdout.
@@ -58,7 +59,7 @@ int run(int argc, char** argv) {
         return diags.has_errors() ? 1 : 0;
     }
 
-    //pt2 & 2.5
+    // pt2 & 2.5: 以下是第二部分与 2.5 的调用.
     CompUnit* unit = parse(tokens, diags);
     if (!diags.has_errors() && kSemaEnabled) check_semantics(unit, diags);
     if (mode == Mode::Ast) {
@@ -76,6 +77,7 @@ int run(int argc, char** argv) {
     }
 }
 
+/*  进程入口: 把 NotImplemented 转成退出码 4, 其余退出码由 run() 决定. */
 int main(int argc, char** argv) {
     try {
         return run(argc, argv);

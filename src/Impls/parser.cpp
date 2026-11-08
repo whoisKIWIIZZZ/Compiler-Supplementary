@@ -1,6 +1,7 @@
 /*  语法分析: 递归下降, 把 Token 序列组成 AST.
     出错时不停下来, 而是报一条错后用 panic-mode 同步到可以继续的位置, 尽量把全部错误报完.
     同步集合有两个: sync 停在语句边界, 给语句内部用; sync_top 停在函数定义开头, 给顶层用.
+    文法依据是 headers/ast.h 文件头与 docs/team/Toy-C语法规范.md, 每条文法规则对应一个 parse 方法.
     内部实现放在匿名命名空间的 Parser 类里. */
 #include "headers/parser.h"
 
@@ -74,13 +75,16 @@ class Parser {
         diags.error(now.loc, message);
     }
 
+    /*  期望当前 Token 是指定种类, 是就消费掉并返回 true.
+        不是则记一条报错并返回 false, 不消费 Token, 要不要同步由调用方决定. */
     bool expect(TokenKind kind, const string& message) {
         if (match(kind)) return true;
         error(message);
         return false;
     }
 
-    // 语句级同步: 停到 ; } if while return 之前, 把后四个留给外层继续处理.
+    /*  语句级同步: 跳过 Token 直到 ; } if while return 之前, 后四个留给外层继续处理.
+        停在 ; 时顺手把分号消费掉, 让外层能接着解析下一条语句. */
     void sync() {
         while (!at(TokenKind::Eof) && !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
                !at(TokenKind::KwIf) && !at(TokenKind::KwWhile) && !at(TokenKind::KwReturn)) {
@@ -89,6 +93,7 @@ class Parser {
         match(TokenKind::Semicolon);
     }
 
+    /*  顶层同步: 跳过 Token 直到 int、void 或 Eof, 即下一个函数定义的开头. */
     void sync_top() {
         while (!at(TokenKind::Eof) && !at(TokenKind::KwInt) && !at(TokenKind::KwVoid)) {
             advance();
@@ -99,7 +104,9 @@ class Parser {
         return diags.all().size();
     }
 
-    // 本轮已经报过错就直接同步, 不再报缺少分号, 避免同一处错误报两遍.
+    /*  收尾一条语句: 期间没报过错就要一个分号, 缺分号报错后同步.
+        before 是进这条语句前 diags 里的报错条数, 用来判断本轮有没有报过错;
+        已经报过错就直接同步, 不重复报缺少分号. */
     void finish_stmt(size_t before) {
         if (error_count() > before) {
             sync();
@@ -108,6 +115,9 @@ class Parser {
         }
     }
 
+    /*  解析一个函数定义: 返回类型 名字 ( 形参表 ) 语句块.
+        返回类型不是 int 或 void 时按 int 处理, 名字缺失时留空, 两种情况都记报错.
+        有错也返回一个 FuncDef, 由调用方看 diags 决定是否使用. */
     FuncDef* parse_func() {
         const Token& type_tok = advance();
         auto* fn = new FuncDef;
@@ -129,6 +139,8 @@ class Parser {
         return fn;
     }
 
+    /*  解析形参表并把每个形参追加到 params. 形参一律是 int 加名字, 逗号分隔.
+        调用方保证左括号已消费; 本函数停在 ')' 之前, 不消费它. */
     void parse_params(vector<Param>& params) {
         while (!at(TokenKind::RParen) && !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
             if (!at(TokenKind::KwInt)) {
@@ -155,6 +167,8 @@ class Parser {
         }
     }
 
+    /*  解析一个语句块 { 语句* }, 返回 BLOCK 节点并记下 '}' 的位置.
+        缺左花括号时报错并返回空块; 缺右花括号时报错, 用当前 Token 的位置填 rbrace_loc. */
     Stmt* parse_block() {
         if (!at(TokenKind::LBrace)) {
             error("Lack of '{'");
@@ -180,6 +194,7 @@ class Parser {
         return block;
     }
 
+    /*  解析一条语句, 按当前 Token 分派到对应子规则, 都不匹配时当表达式语句处理. */
     Stmt* parse_stmt() {
         if (at(TokenKind::LBrace)) return parse_block();
         if (at(TokenKind::Semicolon)) {
@@ -213,6 +228,7 @@ class Parser {
         return parse_expr_stmt();
     }
 
+    /*  解析 break; 或 continue;, kind 指明是哪一种. 缺分号时报错并同步. */
     Stmt* parse_break_or_continue(StmtKind kind) {
         const Token& keyword = advance();
         auto* stmt = new_stmt(kind, keyword.loc);
@@ -220,6 +236,7 @@ class Parser {
         return stmt;
     }
 
+    /*  解析 return [表达式]; . 分号紧跟 return 时返回值为空, 对应 void 函数. */
     Stmt* parse_return() {
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::RETURN, keyword.loc);
@@ -231,6 +248,7 @@ class Parser {
         return stmt;
     }
 
+    /*  解析 [const] int 名字 [= 表达式]; . const 声明缺初值时报 Lack of '='. */
     Stmt* parse_decl() {
         size_t before = error_count();
         bool is_const = match(TokenKind::KwConst);
@@ -258,6 +276,7 @@ class Parser {
         return stmt;
     }
 
+    /*  解析赋值语句 名字 = 表达式; . 调用方保证当前是标识符且下一个 Token 是 '='. */
     Stmt* parse_assign() {
         const Token& name = advance();
         advance();  // '='
@@ -269,6 +288,7 @@ class Parser {
         return stmt;
     }
 
+    /*  解析 if ( 条件 ) 语句 [else 语句]. else 就近归属, 由本函数先吃 then 再吃 else 保证. */
     Stmt* parse_if() {
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::IF, keyword.loc);
@@ -282,6 +302,8 @@ class Parser {
         return stmt;
     }
 
+    /*  解析 while ( 条件 ) 语句.
+        缺左括号时条件不可信, 只吃花括号块或同步到语句边界, 不把下一条语句当成循环体. */
     Stmt* parse_while() {
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::WHILE, keyword.loc);
@@ -306,6 +328,7 @@ class Parser {
         return stmt;
     }
 
+    /*  解析表达式语句, 即分号前面一个表达式. */
     Stmt* parse_expr_stmt() {
         auto* stmt = new_stmt(StmtKind::EXPR, cur().loc);
         size_t before = error_count();
@@ -406,6 +429,8 @@ class Parser {
         return parse_primary();
     }
 
+    /*  基本表达式: 整数常量、变量引用、函数调用、带括号的表达式.
+        都不匹配时报 Lack of expression 并返回 nullptr, 调用方遇空就停止向上构造. */
     Expr* parse_primary() {
         if (at(TokenKind::IntConst)) {
             const Token& tok = advance();
@@ -490,6 +515,7 @@ void indent(ostream& out, int n) {
     out << string(n, ' ');
 }
 
+/*  把表达式缩进打印出来, 每下一层深度加 2. expr 为空时打印 <null> 占位. */
 void dump_expr(const Expr* expr, ostream& out, int depth) {
     indent(out, depth);
     if (!expr) {
@@ -518,6 +544,7 @@ void dump_expr(const Expr* expr, ostream& out, int depth) {
     }
 }
 
+/*  把语句缩进打印出来, 每下一层深度加 2. stmt 为空时打印 <null> 占位. */
 void dump_stmt(const Stmt* stmt, ostream& out, int depth) {
     indent(out, depth);
     if (!stmt) {

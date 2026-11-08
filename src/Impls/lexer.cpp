@@ -1,19 +1,17 @@
+#include <cctype>
+
 #include "headers/lexer.h"
 using namespace std;
 
+/*  scanToken 的返回值: 扫出的 Token 与扫描结束后的位置.
+    pos、line、col 是下一个 Token 的起点, 调用方写回后继续扫描. */
 struct scan_res {
     Token tok;
     int pos, line, col;
 };
 
-inline bool isLetter(char ch) {
-    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
-}
-
-inline bool isDigit(char ch) {
-    return ch >= '0' && ch <= '9';
-}
-
+/*  前进一个字符, 顺带维护行列号.
+    s[p] 是换行时行号加 1、列号归 1, 否则列号加 1. 调用方保证 p 落在 s 范围内. */
 inline void advance(string_view s, int& p, int& l, int& c) {
     if (s[p] == '\n') {
         l++;
@@ -64,18 +62,23 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
     }
 }
 
+/*  扫一个标识符或关键字, 从 p 起吃掉 [A-Za-z0-9_] 的最长前缀.
+    p 与 c 就地前进, 返回吃到的源文本; 首字符是字母或下划线由调用方保证. */
 string scanIdentifier(string_view s, int& p, int& c) {
     int st = p;
-    while (p < (int)s.length() && (isLetter(s[p]) || isDigit(s[p]) || s[p] == '_')) {
+    while (p < (int)s.length() && (std::isalpha(static_cast<unsigned char>(s[p])) || s[p] == '_' ||
+                                   std::isdigit(static_cast<unsigned char>(s[p])))) {
         p++;
         c++;
     }
     return string(s.substr(st, p - st));
 }
 
+/*  扫一串十进制数字, 从 p 起吃掉 [0-9] 的最长前缀.
+    p 与 c 就地前进, 返回吃到的源文本; 首字符是数字由调用方保证. */
 string scanNum(string_view s, int& p, int& c) {
     int st = p;
-    while (p < (int)s.length() && isDigit(s[p])) {
+    while (p < (int)s.length() && std::isdigit(static_cast<unsigned char>(s[p]))) {
         p++;
         c++;
     }
@@ -94,6 +97,8 @@ long long value(const string& x) {
     return v;
 }
 
+/*  查关键字表, 返回对应的关键字种类.
+    x 是已经扫出的标识符文本; 不是关键字时返回 TokenKind::Ident. */
 TokenKind keyword(const string& x) {
     if (x == "int") return TokenKind::KwInt;
     if (x == "void") return TokenKind::KwVoid;
@@ -175,12 +180,12 @@ scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) 
         return {tok, p, l, c};
     }
     char ch = source[p];
-    if (isLetter(ch) || ch == '_') {
+    if (std::isalpha(static_cast<unsigned char>(ch)) || ch == '_') {
         tok.lexeme = scanIdentifier(source, p, c);
         tok.kind = keyword(tok.lexeme);
         return {tok, p, l, c};
     }
-    if (isDigit(ch)) {
+    if (std::isdigit(static_cast<unsigned char>(ch))) {
         tok.lexeme = scanNum(source, p, c);
         tok.kind = TokenKind::IntConst;
         tok.value = value(tok.lexeme);
@@ -220,10 +225,14 @@ scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) 
     return {tok, p, l, c};
 }
 
+/*  Error 是词法报错的占位, 不是真正的 Token, 不进 tokenize() 的结果. */
 bool valid(TokenKind k) {
     return k != TokenKind::Error;
 }
 
+/*  入口: 规范换行, 然后反复调 scanToken 直到 Eof.
+    source 是完整源码, 报错写入 diags.
+    返回的序列以 Eof 结尾, 它的 loc 指向文件末尾; 词法错误不产生 Token, 只记报错. */
 vector<Token> tokenize(string_view source, Diagnostics& diags) {
     //CRLF / CR 先统一成 LF
     //我不理解opus为什么非要我这么干,但先这样吧
