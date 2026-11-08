@@ -20,8 +20,6 @@ int usage() {
     return 2;
 }
 
-
-
 int run(int argc, char** argv) {
     Mode mode = Mode::None;
     bool optimize = false;
