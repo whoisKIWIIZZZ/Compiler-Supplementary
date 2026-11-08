@@ -22,7 +22,7 @@ inline void advance(string_view s, int& p, int& l, int& c) {
     p++;
 }
 
-// 算法 4: 跳过空白与注释, 直接改 p,l,c
+/* 算法 4: 跳过空白与注释, 直接改 p, l, c. */
 void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
     int n = s.length();
     while (p < n) {
@@ -62,7 +62,7 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
     }
 }
 
-// [_A-Za-z][_A-Za-z0-9]*
+/* 标识符的形态: [_A-Za-z][_A-Za-z0-9]*. */
 string scanIdentifier(string_view s, int& p, int& c) {
     int st = p;
     while (p < (int)s.length() && (isLetter(s[p]) || isDigit(s[p]) || s[p] == '_')) {
@@ -72,7 +72,7 @@ string scanIdentifier(string_view s, int& p, int& c) {
     return string(s.substr(st, p - st));
 }
 
-// [0-9]+, 连续的数字整段读成一个 Token
+/* 整数常量的形态: [0-9]+, 连续的数字整段读成一个 Token. */
 string scanNum(string_view s, int& p, int& c) {
     int st = p;
     while (p < (int)s.length() && isDigit(s[p])) {
@@ -82,7 +82,7 @@ string scanNum(string_view s, int& p, int& c) {
     return string(s.substr(st, p - st));
 }
 
-// 超过 2147483648 就不再往下算, 防止 long long 溢出 (2147483648 留给 -2147483648)
+/* 超过 2147483648 就不再往下算, 防止 long long 溢出; 2147483648 留给 -2147483648. */
 long long value(const string& x) {
     long long v = 0;
     for (char ch : x) {
@@ -105,14 +105,14 @@ TokenKind keyword(const string& x) {
     return TokenKind::Ident;
 }
 
-// 运算符和界符的 DFA. 状态 0 是起点, -1 是死状态.
-// dfa_kind[状态] 是这个状态接受的 Token, Error 表示不是接受状态.
-//   0 起点
-//   1 +   2 -   3 *   4 /   5 %
-//   6 =   7 ==  8 !   9 !=
-//  10 <  11 <= 12 >  13 >=
-//  14 &(不接受)  15 &&  16 |(不接受)  17 ||
-//  18 (  19 )  20 {  21 }  22 ;  23 ,
+/*  运算符和界符的 DFA. 状态 0 是起点, -1 是死状态.
+    dfa_kind[状态] 是这个状态接受的 Token, Error 表示不是接受状态.
+      0 起点
+      1 +   2 -   3 *   4 /   5 %
+      6 =   7 ==  8 !   9 !=
+     10 <  11 <= 12 >  13 >=
+     14 &(不接受)  15 &&  16 |(不接受)  17 ||
+     18 (  19 )  20 {  21 }  22 ;  23 , */
 const TokenKind dfa_kind[24] = {
     TokenKind::Error,  TokenKind::Plus,    TokenKind::Minus,     TokenKind::Star,
     TokenKind::Slash,  TokenKind::Percent, TokenKind::Assign,    TokenKind::Eq,
@@ -154,7 +154,7 @@ int dfa_step(int st, char ch) {
     return -1;
 }
 
-// 算法 3: 扫描一个 Token (最长匹配)
+/* 算法 3: 扫描一个 Token (最长匹配). */
 scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) {
     skipsth(source, p, l, c, diags);
     int n = source.length();

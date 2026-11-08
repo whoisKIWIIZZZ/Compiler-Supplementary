@@ -1,24 +1,24 @@
-// 接口 ②: 语法分析 -> 语义分析 / IR 生成. 负责人: 前端, IR 生成参与评审.
-//
-// 对应文法 (docs/team/Toy-C语法规范.md, 以官方站点 /docs/reference/grammar 为准):
-//   CompUnit -> FuncDef+                       ToyC 没有全局变量
-//   FuncDef  -> ('int'|'void') ID '(' [Param (',' Param)*] ')' Block
-//   Param    -> 'int' ID
-//   Stmt     -> Block | ';' | Expr ';' | ID '=' Expr ';'
-//             | 'int' ID ['=' Expr] ';' | 'const' 'int' ID '=' Expr ';'
-//             | 'if' '(' Expr ')' Stmt ['else' Stmt] | 'while' '(' Expr ')' Stmt
-//             | 'break' ';' | 'continue' ';' | 'return' [Expr] ';'
-//   Expr     -> 逻辑或 / 逻辑与 / 关系 / 加减 / 乘除模 / 一元 (+ - !) / 基本表达式
-//
-// 设计约定:
-// 只有两种节点结构体 Expr 和 Stmt, 用 kind 字段区分种类, 使用方用 switch (e->kind) 分派.
-// 每个节点只用到与它种类相关的字段, 其余字段保持默认值, 见各字段后面的注释.
-// 节点一律用 new_expr 与 new_stmt 创建, 用裸指针相互连接.
-// AST 在编译期间一直存在, 不需要释放.
-// 括号与分号不进 AST, 但每个节点都记 loc 供报错使用, 取哪个 Token 见各种类后面的注释.
-// 语法允许 `int a;` 省略初值, 此时 expr 为 nullptr; `const int` 一定有初值.
-// 赋值是语句不是表达式, 所以 Expr 里没有赋值.
-// AST 不保存符号表信息: 语义分析是选做的, IR 生成自己维护作用域, 不依赖语义分析.
+/*  接口 ②: 语法分析 -> 语义分析 / IR 生成. 负责人: 前端, IR 生成参与评审.
+
+    对应文法 (docs/team/Toy-C语法规范.md, 以官方站点 /docs/reference/grammar 为准):
+      CompUnit -> FuncDef+                       ToyC 没有全局变量
+      FuncDef  -> ('int'|'void') ID '(' [Param (',' Param)*] ')' Block
+      Param    -> 'int' ID
+      Stmt     -> Block | ';' | Expr ';' | ID '=' Expr ';'
+                | 'int' ID ['=' Expr] ';' | 'const' 'int' ID '=' Expr ';'
+                | 'if' '(' Expr ')' Stmt ['else' Stmt] | 'while' '(' Expr ')' Stmt
+                | 'break' ';' | 'continue' ';' | 'return' [Expr] ';'
+      Expr     -> 逻辑或 / 逻辑与 / 关系 / 加减 / 乘除模 / 一元 (+ - !) / 基本表达式
+
+    设计约定:
+    只有两种节点结构体 Expr 和 Stmt, 用 kind 字段区分种类, 使用方用 switch (e->kind) 分派.
+    每个节点只用到与它种类相关的字段, 其余字段保持默认值, 见各字段后面的注释.
+    节点一律用 new_expr 与 new_stmt 创建, 用裸指针相互连接.
+    AST 在编译期间一直存在, 不需要释放.
+    括号与分号不进 AST, 但每个节点都记 loc 供报错使用, 取哪个 Token 见各种类后面的注释.
+    语法允许 `int a;` 省略初值, 此时 expr 为 nullptr; `const int` 一定有初值.
+    赋值是语句不是表达式, 所以 Expr 里没有赋值.
+    AST 不保存符号表信息: 语义分析是选做的, IR 生成自己维护作用域, 不依赖语义分析. */
 #pragma once
 
 #include <ostream>
@@ -129,9 +129,9 @@ struct CompUnit {
     SourceLoc end_loc;            // 文件末尾 (Eof Token) 的位置, "缺少 main" 报这一行
 };
 
-// 创建一个 kind 与 loc 已填好、其余字段为默认值的节点.
+/* 创建一个 kind 与 loc 已填好、其余字段为默认值的节点. */
 Expr* new_expr(ExprKind kind, SourceLoc loc);
 Stmt* new_stmt(StmtKind kind, SourceLoc loc);
 
-// 调试用: 把 AST 缩进打印出来 (不是评测输出, 写到哪里由调用者决定).
+/* 调试用: 把 AST 缩进打印出来 (不是评测输出, 写到哪里由调用者决定). */
 void dump(CompUnit* unit, ostream& out);

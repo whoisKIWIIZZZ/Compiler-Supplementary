@@ -1,4 +1,4 @@
-//这个太高级了
+/* 未实现功能的占位. TODO() 抛出 NotImplemented, 提示哪一块还没写. */
 #pragma once
 
 #include <stdexcept>

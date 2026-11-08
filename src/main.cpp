@@ -1,6 +1,6 @@
-// 用法: ./compiler (-token | -ast | -ir | -asm) [-opt] < input.c > output.
-// 源码从 stdin 读, 结果写 stdout, 诊断写 stderr; 成功退出码 0, 输入有错非 0.
-// -opt 还没实现时也必须静默接受, 不能往 stdout 写任何提示.
+/*  用法: ./compiler (-token | -ast | -ir | -asm) [-opt] < input.c > output.
+    源码从 stdin 读, 结果写 stdout, 诊断写 stderr; 成功退出码 0, 输入有错非 0.
+    -opt 还没实现时也必须静默接受, 不能往 stdout 写任何提示. */
 #include <cstring>
 #include <iostream>
 #include <iterator>

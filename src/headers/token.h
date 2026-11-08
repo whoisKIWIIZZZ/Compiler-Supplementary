@@ -1,7 +1,7 @@
-// 接口 ①: 词法分析 -> 语法分析.   负责人: 前端 (A)
-//
-// Token 的输出格式由课程规范逐字符比对, 所以 token_spelling / format_token
-// 在这里一次写死, 其他人不要自己拼字符串.
+/*  接口 ①: 词法分析 -> 语法分析. 负责人: 前端 (A).
+
+    Token 的输出格式由课程规范逐字符比对, 所以 token_spelling 与 format_token 在这里
+    一次写死, 其他人不要自己拼字符串. */
 #pragma once
 
 #include <cstddef>
@@ -42,7 +42,7 @@ struct Token {
     std::int64_t value = 0;  // 仅 IntConst 有意义; 用 64 位存, 是否越界由词法阶段检查
 };
 
-// 规范中的"类型"一栏: 关键字/运算符/界符写成 'int' '<=' '(' ; 其余为 Ident / IntConst.
+/* 规范中的"类型"一栏: 关键字/运算符/界符写成 'int' '<=' '(' ; 其余为 Ident / IntConst. */
 inline std::string_view token_spelling(TokenKind k) {
     switch (k) {
         case TokenKind::Ident: return "Ident";
@@ -83,8 +83,8 @@ inline std::string_view token_spelling(TokenKind k) {
     return "?";
 }
 
-// -token 的一行 (不含换行):  <序号>:<类型>:<内容>
-//   0:'int':"int"    1:Ident:"main"    13:IntConst:0
+/*  -token 的一行 (不含换行) 形如 <序号>:<类型>:<内容>.
+    例如 0:'int':"int"  1:Ident:"main"  13:IntConst:0 */
 inline std::string format_token(std::size_t index, const Token& t) {
     std::string line = std::to_string(index);
     line += ':';
