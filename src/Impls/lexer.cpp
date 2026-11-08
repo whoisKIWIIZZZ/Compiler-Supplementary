@@ -20,9 +20,20 @@ inline void advance(string_view s, int& p, int& l, int& c) {
     p++;
 }
 
-/*  算法 4 · 跳过空白与注释 (skipWhitespaceAndComment), 见课程 labs/part1-lexer.md.
-    从 s 的 p 位置起跳过空白、行注释与块注释, 同时维护行列号 l 与 c.
-    p、l、c 都是引用, 就地改写; 块注释没有闭合时记一条报错并返回, 位置取注释起始的行列. */
+/*  跳过空白与注释
+
+    输入:
+      · s: 整个源文本.
+      · p, l, c: 当前位置与它的行列号; 三个都是引用, 函数就地改写.
+      · diags: 报错容器.
+    过程: 反复看 s[p], 直到遇到既不是空白也不是注释开头的字符.
+      · 空格与制表符: p 与 c 各加 1.
+      · 换行: p 加 1, 行号加 1, 列号归 1.
+      · 行注释: 吃掉两个斜杠之后到行尾之前的所有字符, 不消费那个换行.
+      · 块注释: 吃掉开头标记与结尾标记之间的全部内容, 途中的换行照常累计行号.
+        · 若扫到文件末尾还没见到结尾标记, 记一条 unterminated comment 并返回, 位置取注释起点.
+      · 其他字符: 返回, 它就是下一个 Token 的首字符.
+    输出: 无返回值. 出口时 p, l, c 指向下一个 Token 的首字符, 或文件末尾. */
 void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
     int n = s.length();
     while (p < n) {
@@ -35,14 +46,14 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
             l++;
             c = 1;
         } else if (ch == '/' && p + 1 < n && s[p + 1] == '/') {
-            while (p < n && s[p] != '\n') {
+            while (p < n && s[p] != '\n') { // 行注释: 一直读到换行符或文件末尾停下
                 p++;
                 c++;
             }
         } else if (ch == '/' && p + 1 < n && s[p + 1] == '*') {
-            SourceLoc st = {l, c};
+            SourceLoc st = {l, c};          // 块注释: 先记下起始坐标, 未闭合时报错要用
             p += 2;
-            c += 2;          // /*
+            c += 2;          // 跳过开头的两个字符
             while (p < n && !(p + 1 < n && s[p] == '*' && s[p + 1] == '/')) {
                 if (s[p] == '\n') {
                     l++;
@@ -55,7 +66,7 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
                 return;
             }
             p += 2;
-            c += 2;          // */
+            c += 2;          // 跳过结尾的两个字符
         } else {
             return;
         }
@@ -163,11 +174,26 @@ int dfa_step(int st, char ch) {
     return -1;
 }
 
-/*  算法 3 · 扫描单个 Token (Longest-Match scanToken), 见课程 labs/part1-lexer.md.
-    先调 skipsth 跳过空白与注释, 再从 source 的 p 位置起扫一个 Token.
-    p、l、c 是值参, 结果连同 Token 一起用 scan_res 返回, 调用方自己写回.
-    运算符与界符跑 DFA, 按最长匹配回退到最后一个接受状态.
-    遇到非法字符时记一条报错, 消费掉一个字符保证前进, 返回 kind 为 Error 的 Token. */
+/*  扫描单个 Token (Longest-Match)
+
+    输入:
+      · source: 整个源文本.
+      · p, l, c: 本次扫描的起点, 分别是从 0 开始的字符下标与从 1 开始的行列号.
+      · diags: 报错容器.
+    过程:
+      · 调 skipsth 跳过空白与注释, 把 p, l, c 推进到 Token 的首字符.
+      · 若 p 已到 source 末尾, 输出 Eof 并结束.
+      · 若首字符属于 [A-Za-z_], 取最长前缀 [A-Za-z0-9_]*, 再查关键字表定种类.
+      · 若首字符属于 [0-9], 取最长前缀 [0-9]*, 转成数值.
+        超过 2147483648 时报 integer out of range, 位置取 Token 起点.
+      · 否则跑运算符与界符的 DFA:
+          · 每步调 dfa_step 推进, 到达接受状态时记下当时的状态与 p, l, c.
+          · 推不动时回退到最后一次接受的位置, 种类取该状态在 dfa_kind 里的值.
+      · 若 DFA 从未到达接受状态, 报 unexpected character, 再吃掉一个字符保证前进.
+    输出:
+      · tok: 扫出的 Token. 种类为 Eof、标识符、关键字、整数常量、运算符、界符之一;
+        非法字符时种类为 Error, 同时往 diags 写一条报错, 由调用方过滤.
+      · pos, line, col: 下一个 Token 的起点, 调用方写回后继续扫描. */
 scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) {
     skipsth(source, p, l, c, diags);
     int n = source.length();
@@ -230,9 +256,18 @@ bool valid(TokenKind k) {
     return k != TokenKind::Error;
 }
 
-/*  入口: 规范换行, 然后反复调 scanToken 直到 Eof.
-    source 是完整源码, 报错写入 diags.
-    返回的序列以 Eof 结尾, 它的 loc 指向文件末尾; 词法错误不产生 Token, 只记报错. */
+/*  把源文本切成 Token 序列
+
+    输入:
+      · source: 整个源文本, 换行可能是 CRLF 或 CR.
+      · diags: 报错容器.
+    过程:
+      · 规范换行: 把 CR 与 CRLF 都换成 LF, 之后行列号只需要按换行符累加.
+      · 从 p = 0, l = 1, c = 1 开始, 反复调 scanToken 直到扫出 Eof.
+        · 每轮把 scanToken 返回的 pos, line, col 写回, 作为下一轮的起点.
+        · 只有种类合法的 Token 才追加进结果, Error 只留下报错.
+      · 补一个 Eof 收尾, 让 parser 不必判断是否越界.
+    输出: Token 序列, 最后一个元素是 Eof. 词法错误不产生 Token, 只记报错. */
 vector<Token> tokenize(string_view source, Diagnostics& diags) {
     //CRLF / CR 先统一成 LF
     //我不理解opus为什么非要我这么干,但先这样吧

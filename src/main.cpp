@@ -25,8 +25,22 @@ int usage() {
     return 2;
 }
 
-/*  按命令行参数选择模式, 读入 stdin 的源码, 跑完整个编译流程并输出.
-    返回值就是进程退出码. 遇到未实现的功能时抛 NotImplemented, 由 main 捕获后转成 4. */
+/*  跑完整个编译流程
+
+    输入:
+      · argc, argv: 命令行参数. 需要且只需要一个模式开关, -opt 可选.
+      · stdin: 完整源码.
+    过程:
+      · 逐个看参数定模式: -token、-ast、-ir、-asm 四选一, -opt 只置优化标志.
+        · 遇到不认识的参数, 或看完参数还没定下模式, 调 usage 打印用法后按参数错误返回.
+      · 一次性读入 stdin 的全部内容作为源码.
+      · 调 tokenize 扫出 Token; -token 模式在这里输出完就返回.
+      · 调 parse 组装 AST; 语义分析已启用且语法无错时, 再调 check_semantics.
+      · -ast 模式按有没有报错输出 accept 或 reject 后返回; 其余模式有错就只打诊断.
+    输出: 进程退出码.
+      · 0 正常输出; 1 词法或语法有错.
+      · -ast 输出 reject 时也返回 0, 与上一条不一致, 以评测脚本的期望为准.
+      · 未实现的功能抛 NotImplemented, 由 main 捕获后转成 4. */
 int run(int argc, char** argv) {
     Mode mode = Mode::None;
     bool optimize = false;

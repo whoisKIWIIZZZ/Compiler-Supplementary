@@ -17,9 +17,16 @@ class Parser {
   public:
     Parser(const vector<Token>& tokens, Diagnostics& diags) : toks(tokens), diags(diags) {}
 
-    /*  解析整个编译单元, 循环读取函数定义直到 Eof.
-        不是 int 或 void 开头时报 Lack of function definition 并同步到下一个函数定义.
-        用 before 记下本轮开始的位置, 一轮下来没前进就强推一个 Token, 避免死循环. */
+    /*  解析整个编译单元
+
+        输入: 词法阶段产出的 Token 序列, 以 Eof 结尾, 隐含在 Parser 的状态里.
+        过程: 反复读函数定义, 直到当前 Token 是 Eof.
+          · 当前是 int 或 void 时, 调 parse_func 读一个函数定义, 追加进 funcs.
+          · 否则报 Lack of function definition, 再调 sync_top 跳到下一个函数定义开头.
+          · 用 before 记下本轮起点; 一轮下来位置没前进就强推一个 Token, 避免死循环.
+          · 一个函数定义都没读到且还没报过错时, 补报一条 Lack of function definition.
+          · 收尾把当前 Token 的位置写进 end_loc, 供语义分析报缺少 main.
+        输出: 新建的 CompUnit. 有错也返回, 由调用方看 diags 决定是否使用. */
     CompUnit* parse_unit() {
         auto* unit = new CompUnit;
         while (!at(TokenKind::Eof)) {
@@ -337,10 +344,18 @@ class Parser {
         return stmt;
     }
 
-    /*  表达式入口, 按优先级分层调用 parse_or 到 parse_primary.
-        每层把文法里的左递归改写成 while 循环, 循环里把已经解出的左操作数和新解出的
-        右操作数并成一个新节点, 所以结合性自然向左. 文法见 headers/ast.h 文件头.
-        每一层都可能返回 nullptr: 子表达式解析失败时直接返回空, 由调用方决定是否继续. */
+    /*  解析表达式, 按优先级分层
+
+        输入: 当前 Token, 隐含在 Parser 的状态里.
+        过程: 从低优先级到高优先级逐层下降, 每层把文法里的左递归改写成 while 循环.
+          · 分层顺序: parse_or, parse_and, parse_rel, parse_add, parse_mul, parse_unary,
+            parse_primary, 越往后结合得越紧.
+          · 每层先调下一层解出左操作数, 再在循环里看当前 Token 是否属于本层的运算符.
+          · 属于本层就把已经解出的左操作数与新解出的右操作数并成一个新节点, 左操作数换成它.
+            这样结合性自然向左, 不需要显式回退.
+          · 任何一层拿到空操作数就停止, 把 nullptr 逐层传回调用方.
+        输出: 表达式节点; 解析失败返回 nullptr.
+        说明: 本函数只有一行, 要连同上面这条链一起看才算一个完整算法. */
     Expr* parse_expr() {
         return parse_or();
     }
@@ -429,8 +444,17 @@ class Parser {
         return parse_primary();
     }
 
-    /*  基本表达式: 整数常量、变量引用、函数调用、带括号的表达式.
-        都不匹配时报 Lack of expression 并返回 nullptr, 调用方遇空就停止向上构造. */
+    /*  解析基本表达式
+
+        输入: 当前 Token, 隐含在 Parser 的状态里.
+        过程: 按当前 Token 分四种互斥情况.
+          · 整数常量: 消费它, 产出 NUMBER 节点, value 取 Token 里已算好的数值.
+          · 标识符后面跟左括号: 产出 CALL 节点, 走实参循环, 每个实参递归调 parse_expr;
+            逗号后面直接是右括号或 Eof 时报 Lack of expression 并跳出循环.
+          · 标识符后面跟其他: 产出 VARIABLE 节点.
+          · 左括号: 递归调 parse_expr, 再要一个右括号.
+          · 都不是: 报 Lack of expression.
+        输出: 表达式节点. 最后一种情况返回 nullptr, 调用方遇空就停止向上构造. */
     Expr* parse_primary() {
         if (at(TokenKind::IntConst)) {
             const Token& tok = advance();
