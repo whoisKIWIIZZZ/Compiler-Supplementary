@@ -1,0 +1,978 @@
+#!/usr/bin/env python3
+"""ToyC 编译器统一测试驱动。
+
+这个脚本解决一件事：按官方驱动接口（源码走 stdin，结果走 stdout）依次评测
+tests/ 下的词法、语法/语义、代码生成三类用例，并给出可读的通过/失败报告。
+
+三种模式与用例的对应关系：
+
+    -token  tests/lexical/**.c             比较 stdout 与同名 .token
+    -ast    tests/syntax/**.c              比较 stdout 与同名 .check-ast，
+                                           并按 accept/reject 检查编译器退出码
+    -asm    tests/codegen/functional/**.c  用 -asm 生成汇编，链接 libtoyc.a，
+            tests/codegen/performance/**.c 用 qemu-riscv64 运行，比较 .out、.exit
+                                           性能用例默认多传一个 -opt
+
+上游构建接口（Make）：
+
+    默认在仓库根目录执行 ``make``，然后依次查找 build/compiler、compiler、
+    build/toyc、toyc、bin/compiler、bin/toyc。Makefile 的目标名或产物路径不同时，用
+    ``--make-target`` / ``--compiler`` 指定；也可以设置 TOYC_COMPILER 等环境
+    变量直接跳过 make。构建命令、链接器、模拟器和运行时库均可通过命令行参数
+    或环境变量覆盖，具体见 ``--help``。
+
+    在 Makefile 里接入时建议这样写（``--no-build`` 避免重复构建）：
+
+        test: all
+        \tpython3 tests/test.py --no-build
+        test-token: all
+        \tpython3 tests/test.py -token --no-build
+        test-ast: all
+        \tpython3 tests/test.py -ast --no-build
+        test-asm: all
+        \tpython3 tests/test.py -asm --no-build
+
+用法：
+
+    python3 tests/test.py                  # 依次跑三类
+    python3 tests/test.py -token           # 只跑词法
+    python3 tests/test.py -ast             # 只跑语法与选做语义
+    python3 tests/test.py -asm             # 功能 + 性能，性能默认加 -opt
+    python3 tests/test.py -asm --no-opt    # 性能用例也不加 -opt
+    python3 tests/test.py -asm tests/codegen/functional/f01_minimal.c
+    python3 tests/test.py -token -v --keep # 保留汇编与可执行文件
+
+退出码：0 全部通过；1 有失败用例；2 构建、配置或工具链错误。
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import difflib
+import itertools
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Sequence
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TESTS_ROOT = REPO_ROOT / "tests"
+
+MODES = ("token", "ast", "asm")
+MODE_FLAGS = {"token": "-token", "ast": "-ast", "asm": "-asm"}
+MODE_TITLES = {
+    "token": "词法分析 (-token)",
+    "ast": "语法与语义 (-ast)",
+    "asm": "目标代码生成 (-asm)",
+}
+
+# 每种模式默认扫描的目录；命令行传入路径时只扫传入的路径。
+DEFAULT_ROOTS = {
+    "token": [TESTS_ROOT / "lexical"],
+    "ast": [TESTS_ROOT / "syntax"],
+    "asm": [TESTS_ROOT / "codegen" / "functional", TESTS_ROOT / "codegen" / "performance"],
+}
+
+# make 之后按这个顺序找编译器，可用 --compiler 覆盖。
+COMPILER_CANDIDATES = (
+    "build/compiler",
+    "compiler",
+    "build/toyc",
+    "toyc",
+    "bin/compiler",
+    "bin/toyc",
+)
+MAKEFILE_NAMES = ("GNUmakefile", "makefile", "Makefile")
+SUITE_ORDER = {"functional": 0, "performance": 1}
+
+LINK_FLAGS = ("-march=rv64gc", "-mabi=lp64d", "-nostdlib", "-static")
+
+
+class DiscoveryError(Exception):
+    """测试数据不成对、期望文件格式错误等，属于配置问题。"""
+
+
+@dataclass(frozen=True)
+class TestCase:
+    """一个可执行的测试用例。"""
+
+    mode: str
+    name: str
+    source: Path
+    expected_stdout: Path
+    suite: str = ""
+    stdin_path: Path | None = None
+    expected_exit: int | None = None
+    expect_accept: bool | None = None
+    opt: bool = False
+
+
+@dataclass
+class CaseResult:
+    """一个用例的运行结果。"""
+
+    case: TestCase
+    ok: bool
+    elapsed: float
+    detail: str = ""
+
+
+# ---------------------------------------------------------------------------
+# 命令行
+# ---------------------------------------------------------------------------
+
+
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="test.py",
+        description="ToyC 编译器统一测试驱动：按 -token / -ast / -asm 三类模式评测 tests/。",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "示例：\n"
+            "  python3 tests/test.py                 依次跑三类\n"
+            "  python3 tests/test.py -token          只跑词法\n"
+            "  python3 tests/test.py -asm --no-opt   性能用例也关闭 -opt\n"
+            "  python3 tests/test.py -asm tests/codegen/functional\n"
+            "  python3 tests/test.py -token -v --keep\n"
+            "\n"
+            "退出码：0 全部通过，1 有失败用例，2 构建/配置/工具链错误。\n"
+        ),
+    )
+
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "-token", dest="mode", action="store_const", const="token",
+        help="只评测词法：比较 -token 的 stdout 与 .token",
+    )
+    mode_group.add_argument(
+        "-ast", dest="mode", action="store_const", const="ast",
+        help="只评测语法/语义：比较 -ast 的 stdout 与 .check-ast",
+    )
+    mode_group.add_argument(
+        "-asm", dest="mode", action="store_const", const="asm",
+        help="只评测代码生成：编译、链接 libtoyc.a、qemu 运行并比较 .out/.exit",
+    )
+    parser.add_argument(
+        "paths", nargs="*", metavar="路径",
+        help="要评测的源文件或目录；省略时使用该模式的默认目录",
+    )
+
+    build_group = parser.add_argument_group("构建（Make）")
+    build_mode = build_group.add_mutually_exclusive_group()
+    build_mode.add_argument(
+        "--build", dest="build", action="store_true", default=None,
+        help="强制执行 make（默认：未指定 --compiler 且存在 Makefile 时执行）",
+    )
+    build_mode.add_argument(
+        "--no-build", dest="build", action="store_false",
+        help="跳过 make，直接使用已构建好的编译器",
+    )
+    build_group.add_argument(
+        "--make-command", default=os.environ.get("MAKE", "make"),
+        help="make 命令（默认取环境变量 MAKE，否则 make）",
+    )
+    build_group.add_argument(
+        "--make-target", default=os.environ.get("TOYC_MAKE_TARGET"),
+        help="传给 make 的目标（默认不指定，即默认目标）",
+    )
+    build_group.add_argument(
+        "--make-arg", action="append", default=[], metavar="参数",
+        help="额外传给 make 的参数，可重复，例如 --make-arg=-j8",
+    )
+    build_group.add_argument(
+        "--make-dir", default=str(REPO_ROOT), metavar="目录",
+        help="执行 make 的目录（默认仓库根目录）",
+    )
+    build_group.add_argument(
+        "--build-timeout", type=float, default=600.0, metavar="秒",
+        help="make 的超时时间（默认 600 秒）",
+    )
+    build_group.add_argument(
+        "--compiler", default=os.environ.get("TOYC_COMPILER"), metavar="路径",
+        help="编译器可执行文件；指定后默认不再执行 make（相对路径按当前目录解析）",
+    )
+
+    tool_group = parser.add_argument_group("链接与运行工具链")
+    tool_group.add_argument(
+        "--cc", default=os.environ.get("TOYC_CC", "riscv64-unknown-elf-gcc"),
+        help="RISC-V 链接器（默认 TOYC_CC 或 riscv64-unknown-elf-gcc）",
+    )
+    tool_group.add_argument(
+        "--qemu", default=os.environ.get("TOYC_QEMU", "qemu-riscv64"),
+        help="RISC-V 模拟器（默认 TOYC_QEMU 或 qemu-riscv64）",
+    )
+    tool_group.add_argument(
+        "--libtoyc",
+        default=os.environ.get("TOYC_LIBTOYC", str(REPO_ROOT / "third_party/toyc/libtoyc.a")),
+        metavar="路径",
+        help="运行时库 libtoyc.a 的路径（默认 third_party/toyc/libtoyc.a）",
+    )
+
+    run_group = parser.add_argument_group("运行控制")
+    run_group.add_argument(
+        "-j", "--jobs", type=int, default=1, metavar="N",
+        help="并发用例数（默认 1；性能用例并发会互相争抢 CPU，计时仅供参考）",
+    )
+    run_group.add_argument(
+        "--timeout", type=float, default=60.0, metavar="秒",
+        help="单次编译/链接的超时时间（默认 60 秒）",
+    )
+    run_group.add_argument(
+        "--run-timeout", type=float, default=60.0, metavar="秒",
+        help="单个功能用例的运行超时（默认 60 秒）",
+    )
+    run_group.add_argument(
+        "--perf-timeout", type=float, default=120.0, metavar="秒",
+        help="单个性能用例的运行超时（默认 120 秒；官方平台为 20 秒）",
+    )
+    opt_group = run_group.add_mutually_exclusive_group()
+    opt_group.add_argument(
+        "--opt", dest="opt", action="store_true", default=None,
+        help="所有 -asm 用例都传 -opt（默认只对 performance 传）",
+    )
+    opt_group.add_argument(
+        "--no-opt", dest="opt", action="store_false",
+        help="所有 -asm 用例都不传 -opt",
+    )
+    run_group.add_argument(
+        "--skip-compiler-exit-check", action="store_true",
+        help="不检查 -token/-ast 编译器的退出码（默认检查 accept=0、reject≠0）",
+    )
+    run_group.add_argument(
+        "--ignore-runtime-stderr", action="store_true",
+        help="不把程序运行时的非空 stderr 视为失败（默认视为失败）",
+    )
+    run_group.add_argument(
+        "--fail-fast", action="store_true", help="遇到第一个失败就停止"
+    )
+    run_group.add_argument(
+        "-v", "--verbose", action="store_true", help="打印实际执行的命令"
+    )
+    run_group.add_argument(
+        "--keep", action="store_true", help="保留汇编、可执行文件等中间产物"
+    )
+    run_group.add_argument(
+        "--list", dest="list_only", action="store_true", help="只列出用例，不执行"
+    )
+    run_group.add_argument(
+        "--max-diff-lines", type=int, default=20, metavar="N",
+        help="失败时最多显示多少行 diff（默认 20）",
+    )
+    run_group.add_argument(
+        "--color", choices=("auto", "always", "never"), default="auto",
+        help="彩色输出（默认 auto）",
+    )
+
+    args = parser.parse_args(argv)
+    if args.jobs < 1:
+        parser.error("--jobs 必须大于等于 1")
+    if args.timeout <= 0 or args.run_timeout <= 0 or args.perf_timeout <= 0:
+        parser.error("超时时间必须大于 0")
+    if args.build_timeout <= 0:
+        parser.error("--build-timeout 必须大于 0")
+    if args.max_diff_lines < 1:
+        parser.error("--max-diff-lines 必须大于等于 1")
+    if args.paths and args.mode is None:
+        parser.error("指定路径时请同时用 -token、-ast 或 -asm 选择评测模式")
+    return args
+
+
+# ---------------------------------------------------------------------------
+# 用例发现
+# ---------------------------------------------------------------------------
+
+
+_NATURAL_RE = re.compile(r"(\d+)")
+
+
+def natural_key(text: str) -> list[object]:
+    """把 l2、l10 按人的直觉排序。"""
+    return [int(part) if part.isdigit() else part.lower() for part in _NATURAL_RE.split(text)]
+
+
+def case_name(source: Path, suffix: str = "") -> str:
+    """生成简短、可读的用例名，优先相对于 tests/ 显示。"""
+    source = source.resolve()
+    try:
+        relative = source.relative_to(TESTS_ROOT)
+    except ValueError:
+        relative = source
+    return relative.with_suffix("").as_posix() + suffix
+
+
+def _read_expected_accept(path: Path) -> bool:
+    data = path.read_bytes().lstrip(b"\xef\xbb\xbf")
+    lines = data.splitlines()
+    first_line = lines[0].strip() if lines else b""
+    if first_line == b"accept":
+        return True
+    if first_line == b"reject":
+        return False
+    raise DiscoveryError(f"{path} 第一行必须是 accept 或 reject，实际是 {first_line!r}")
+
+
+def _read_expected_exit(path: Path) -> int:
+    raw = path.read_bytes().strip()
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise DiscoveryError(f"{path} 不是合法的退出码：{raw!r}") from exc
+
+
+def _want_opt(suite: str, opt_option: bool | None) -> bool:
+    if opt_option is not None:
+        return opt_option
+    return suite == "performance"
+
+
+def _number_suffixes(source: Path) -> list[tuple[str, Path, Path, Path]]:
+    """找出性能用例的 .N.in/.N.out/.N.exit 三元组，返回 (N, in, out, exit)。"""
+    pattern = re.compile(re.escape(source.stem) + r"\.(\d+)\.in\Z")
+    found: list[tuple[str, Path, Path, Path]] = []
+    for entry in source.parent.iterdir():
+        match = pattern.match(entry.name)
+        if not match:
+            continue
+        index = match.group(1)
+        out_path = source.parent / f"{source.stem}.{index}.out"
+        exit_path = source.parent / f"{source.stem}.{index}.exit"
+        found.append((index, entry, out_path, exit_path))
+    found.sort(key=lambda item: int(item[0]))
+    return found
+
+
+def build_cases_for_source(
+    mode: str, source: Path, opt_option: bool | None
+) -> list[TestCase]:
+    """为一个 .c 源文件找出对应的期望输出；找不到时抛 DiscoveryError。"""
+    if mode == "token":
+        expected = source.with_suffix(".token")
+        if not expected.is_file():
+            raise DiscoveryError(f"{source} 缺少期望输出 {expected.name}")
+        return [
+            TestCase(
+                mode="token",
+                name=case_name(source),
+                source=source,
+                expected_stdout=expected,
+            )
+        ]
+
+    if mode == "ast":
+        expected = source.with_suffix(".check-ast")
+        if not expected.is_file():
+            raise DiscoveryError(f"{source} 缺少期望输出 {expected.name}")
+        return [
+            TestCase(
+                mode="ast",
+                name=case_name(source),
+                source=source,
+                expected_stdout=expected,
+                expect_accept=_read_expected_accept(expected),
+            )
+        ]
+
+    # asm：功能用例是 name.in/.out/.exit，性能用例是 name.N.in/.out/.exit。
+    cases: list[TestCase] = []
+    plain_in = source.with_suffix(".in")
+    if plain_in.is_file():
+        # 默认按功能用例处理，只有确实位于 performance 目录下才加 -opt。
+        suite = "performance" if "performance" in source.parts else "functional"
+        out_path = source.with_suffix(".out")
+        exit_path = source.with_suffix(".exit")
+        if not out_path.is_file() or not exit_path.is_file():
+            raise DiscoveryError(f"{source} 的 .in 缺少配对的 .out 或 .exit")
+        cases.append(
+            TestCase(
+                mode="asm",
+                name=case_name(source),
+                source=source,
+                expected_stdout=out_path,
+                suite=suite,
+                stdin_path=plain_in,
+                expected_exit=_read_expected_exit(exit_path),
+                opt=_want_opt(suite, opt_option),
+            )
+        )
+
+    for index, in_path, out_path, exit_path in _number_suffixes(source):
+        if not out_path.is_file() or not exit_path.is_file():
+            raise DiscoveryError(f"{in_path} 缺少配对的 .out 或 .exit")
+        cases.append(
+            TestCase(
+                mode="asm",
+                name=case_name(source, f".{index}"),
+                source=source,
+                expected_stdout=out_path,
+                suite="performance",
+                stdin_path=in_path,
+                expected_exit=_read_expected_exit(exit_path),
+                opt=_want_opt("performance", opt_option),
+            )
+        )
+
+    if not cases:
+        raise DiscoveryError(f"{source} 找不到配对的 .in/.out/.exit")
+    return cases
+
+
+def collect_cases(
+    mode: str, roots: Iterable[str], opt_option: bool | None
+) -> tuple[list[TestCase], list[str], list[str]]:
+    """按模式收集用例，返回 (用例, 错误, 警告)。"""
+    cases: list[TestCase] = []
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    for raw_root in roots:
+        root = Path(raw_root).expanduser()
+        if not root.exists():
+            errors.append(f"路径不存在：{raw_root}")
+            continue
+
+        if root.is_file():
+            candidates = [root]
+            explicit = True
+            if root.suffix != ".c":
+                errors.append(f"不是 .c 源文件：{raw_root}")
+                continue
+        else:
+            candidates = sorted(root.rglob("*.c"), key=lambda p: natural_key(str(p)))
+            explicit = False
+
+        for source in candidates:
+            try:
+                cases.extend(build_cases_for_source(mode, source, opt_option))
+            except DiscoveryError as exc:
+                if explicit:
+                    errors.append(str(exc))
+                else:
+                    warnings.append(str(exc))
+
+    cases.sort(key=lambda c: (SUITE_ORDER.get(c.suite, 9), natural_key(c.name)))
+    return cases, errors, warnings
+
+
+# ---------------------------------------------------------------------------
+# 进程与比较
+# ---------------------------------------------------------------------------
+
+
+def run_process(
+    command: Sequence[str],
+    *,
+    stdin_bytes: bytes | None = None,
+    timeout: float,
+    cwd: Path | None = None,
+    verbose: bool = False,
+) -> tuple[subprocess.CompletedProcess[bytes] | None, str | None]:
+    """执行命令并捕获输出；超时或无法执行时返回错误说明。"""
+    if verbose:
+        print(f"    $ {' '.join(str(part) for part in command)}")
+    try:
+        completed = subprocess.run(
+            [str(part) for part in command],
+            input=stdin_bytes,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+            cwd=str(cwd) if cwd else None,
+        )
+    except subprocess.TimeoutExpired:
+        return None, f"超时（{timeout:g} 秒）：{' '.join(str(part) for part in command)}"
+    except FileNotFoundError:
+        return None, f"找不到可执行文件：{command[0]}"
+    except OSError as exc:
+        return None, f"无法执行 {command[0]}：{exc}"
+    return completed, None
+
+
+def _byte_window(data: bytes, offset: int, radius: int = 16) -> str:
+    lo = max(0, offset - radius)
+    hi = min(len(data), offset + radius)
+    prefix = b"..." if lo > 0 else b""
+    suffix = b"..." if hi < len(data) else b""
+    return repr(prefix + data[lo:hi] + suffix)
+
+
+def _truncate_text(text: str, max_lines: int) -> str:
+    lines = text.splitlines()
+    if len(lines) <= max_lines:
+        return text
+    return "\n".join(lines[:max_lines]) + f"\n...（还有 {len(lines) - max_lines} 行）"
+
+
+def compare_bytes(
+    label: str, expected: bytes, actual: bytes, max_diff_lines: int
+) -> str | None:
+    """逐字节比较；一致返回 None，否则返回可读的差异说明。"""
+    if expected == actual:
+        return None
+
+    parts = [f"{label}不一致（期望 {len(expected)} 字节，实际 {len(actual)} 字节）"]
+    first_diff = next(
+        (index for index, (left, right) in enumerate(zip(expected, actual)) if left != right),
+        min(len(expected), len(actual)),
+    )
+    parts.append(
+        f"首个差异在字节 {first_diff}：期望 {_byte_window(expected, first_diff)}，"
+        f"实际 {_byte_window(actual, first_diff)}"
+    )
+    if expected.rstrip(b"\r\n") == actual.rstrip(b"\r\n"):
+        parts.append("提醒：去掉行尾换行后内容相同，检查末尾的换行/回车。")
+
+    expected_text = expected.decode("utf-8", "backslashreplace")
+    actual_text = actual.decode("utf-8", "backslashreplace")
+    diff = list(
+        difflib.unified_diff(
+            expected_text.splitlines(),
+            actual_text.splitlines(),
+            fromfile="期望",
+            tofile="实际",
+            n=2,
+            lineterm="",
+        )
+    )
+    if diff:
+        parts.append("\n".join(diff[:max_diff_lines]).rstrip())
+        if len(diff) > max_diff_lines:
+            parts.append(f"...（diff 还有 {len(diff) - max_diff_lines} 行）")
+    return "\n".join(parts)
+
+
+def _describe_stderr(stderr: bytes, max_lines: int) -> str:
+    text = stderr.decode("utf-8", "backslashreplace").strip()
+    if not text:
+        return ""
+    return _truncate_text(text, max_lines)
+
+
+# ---------------------------------------------------------------------------
+# 构建与工具链
+# ---------------------------------------------------------------------------
+
+
+def die(message: str, code: int = 2) -> None:
+    print(f"错误：{message}", file=sys.stderr)
+    raise SystemExit(code)
+
+
+def _which_or_path(value: str, label: str, flag: str) -> str:
+    """把命令名解析成可执行路径；绝对/相对路径必须真实存在。"""
+    candidate = Path(value).expanduser()
+    looks_like_path = candidate.is_absolute() or candidate.parent != Path(".")
+    if looks_like_path:
+        candidate = candidate.resolve()
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            die(f"{label}不存在或不可执行：{candidate}")
+        return str(candidate)
+    found = shutil.which(value)
+    if found is None:
+        die(f"找不到{label}：{value}（可用 {flag} 指定）")
+    return found
+
+
+def find_makefile(directory: Path) -> Path | None:
+    for name in MAKEFILE_NAMES:
+        candidate = directory / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def run_make(args: argparse.Namespace) -> None:
+    make_command = _which_or_path(args.make_command, "make 命令", "--make-command")
+    make_dir = Path(args.make_dir).expanduser().resolve()
+    if not make_dir.is_dir():
+        die(f"--make-dir 不是目录：{make_dir}")
+
+    command = [make_command, *args.make_arg]
+    if args.make_target:
+        command.append(args.make_target)
+
+    print(f"构建：{' '.join(command)}（目录 {make_dir}）")
+    try:
+        completed = subprocess.run(command, cwd=str(make_dir), timeout=args.build_timeout)
+    except subprocess.TimeoutExpired:
+        die(f"make 超时（{args.build_timeout:g} 秒）")
+    except OSError as exc:
+        die(f"无法执行 make：{exc}")
+    if completed.returncode != 0:
+        die(f"make 失败，退出码 {completed.returncode}")
+
+
+def prepare_compiler(args: argparse.Namespace) -> Path:
+    """按上游 Make 约定构建并定位编译器。"""
+    explicit = args.compiler
+    if explicit:
+        path = Path(explicit).expanduser()
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        path = path.resolve()
+        if args.build:
+            run_make(args)
+        if not path.is_file() or not os.access(path, os.X_OK):
+            die(f"--compiler 指定的文件不存在或不可执行：{path}")
+        return path
+
+    make_dir = Path(args.make_dir).expanduser().resolve()
+    makefile = find_makefile(make_dir)
+    should_build = args.build
+    if should_build is None:
+        should_build = makefile is not None
+    if should_build:
+        run_make(args)
+
+    search_roots = [make_dir] if make_dir != REPO_ROOT else []
+    search_roots.append(REPO_ROOT)
+    for base in search_roots:
+        for relative in COMPILER_CANDIDATES:
+            candidate = (base / relative).resolve()
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return candidate
+
+    searched = "、".join(COMPILER_CANDIDATES)
+    if make_dir == REPO_ROOT:
+        searched_in = f"已查找：{searched}"
+    else:
+        searched_in = f"已在 {make_dir} 和 {REPO_ROOT} 下查找：{searched}"
+    hint = (
+        "没有找到编译器。请确认 Makefile 的默认目标会构建它，"
+        f"或用 --compiler 指定（{searched_in}）。"
+    )
+    if makefile is None:
+        hint = "仓库根目录没有 Makefile。" + hint
+    die(hint)
+
+
+# ---------------------------------------------------------------------------
+# 执行
+# ---------------------------------------------------------------------------
+
+
+class Runner:
+    """执行单个用例，持有工具链与超时配置。"""
+
+    def __init__(self, args: argparse.Namespace, compiler: Path):
+        self.args = args
+        self.compiler = compiler
+        self.cc = _which_or_path(args.cc, "链接器", "--cc")
+        self.qemu = _which_or_path(args.qemu, "模拟器", "--qemu")
+        self.libtoyc = Path(args.libtoyc).expanduser().resolve()
+        if not self.libtoyc.is_file():
+            die(f"找不到运行时库 libtoyc.a：{self.libtoyc}")
+        self.work_root = Path(tempfile.mkdtemp(prefix="toyc-tests-"))
+        self._case_ids = itertools.count()
+
+    def cleanup(self) -> None:
+        if self.args.keep:
+            return
+        shutil.rmtree(self.work_root, ignore_errors=True)
+
+    # -- 公共入口 ---------------------------------------------------------
+
+    def run_case(self, case: TestCase) -> CaseResult:
+        started = time.perf_counter()
+        if case.mode in ("token", "ast"):
+            detail = self._run_frontend(case)
+        else:
+            detail = self._run_asm(case)
+        return CaseResult(
+            case=case,
+            ok=detail is None,
+            elapsed=time.perf_counter() - started,
+            detail=detail or "",
+        )
+
+    # -- 前端模式 ---------------------------------------------------------
+
+    def _run_frontend(self, case: TestCase) -> str | None:
+        source = case.source.read_bytes()
+        completed, error = run_process(
+            [str(self.compiler), MODE_FLAGS[case.mode]],
+            stdin_bytes=source,
+            timeout=self.args.timeout,
+            verbose=self.args.verbose,
+        )
+        if error:
+            return error
+
+        details: list[str] = []
+        if not self.args.skip_compiler_exit_check:
+            if case.mode == "token":
+                if completed.returncode != 0:
+                    details.append(f"编译器退出码为 {completed.returncode}，成功时应为 0")
+            elif case.expect_accept and completed.returncode != 0:
+                details.append(
+                    f"期望 accept（退出码 0），编译器退出码为 {completed.returncode}"
+                )
+            elif not case.expect_accept and completed.returncode == 0:
+                details.append("期望 reject（退出码非 0），编译器退出码为 0")
+
+        expected = case.expected_stdout.read_bytes()
+        mismatch = compare_bytes(
+            "标准输出", expected, completed.stdout, self.args.max_diff_lines
+        )
+        if mismatch:
+            details.append(mismatch)
+
+        stderr = _describe_stderr(completed.stderr, self.args.max_diff_lines)
+        if stderr and details:
+            details.append(f"stderr：\n{stderr}")
+        elif stderr and self.args.verbose:
+            # 输出正确但 stderr 有诊断：只提示，不影响判定。
+            print(f"    提醒：{case.name} 的 stderr 非空", file=sys.stderr)
+        return "\n".join(details) if details else None
+
+    # -- 代码生成模式 -----------------------------------------------------
+
+    def _case_dir(self, case: TestCase) -> Path:
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", case.name)
+        directory = self.work_root / f"{next(self._case_ids):03d}_{safe_name}"
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    def _run_asm(self, case: TestCase) -> str | None:
+        directory = self._case_dir(case)
+        source = case.source.read_bytes()
+
+        command = [str(self.compiler), "-asm"]
+        if case.opt:
+            command.append("-opt")
+        compile_result, error = run_process(
+            command,
+            stdin_bytes=source,
+            timeout=self.args.timeout,
+            cwd=directory,
+            verbose=self.args.verbose,
+        )
+        if error:
+            return error
+        if compile_result.returncode != 0:
+            details = [f"编译失败（-asm 退出码 {compile_result.returncode}）"]
+            stderr = _describe_stderr(compile_result.stderr, self.args.max_diff_lines)
+            if stderr:
+                details.append(f"stderr：\n{stderr}")
+            return "\n".join(details)
+
+        assembly = compile_result.stdout
+        if not assembly.strip():
+            return "编译器没有输出汇编（stdout 为空）"
+        assembly_path = directory / "input.s"
+        assembly_path.write_bytes(assembly)
+
+        binary_path = directory / "input"
+        link_result, error = run_process(
+            [
+                self.cc,
+                *LINK_FLAGS,
+                assembly_path.name,
+                str(self.libtoyc),
+                "-o",
+                binary_path.name,
+            ],
+            timeout=self.args.timeout,
+            cwd=directory,
+            verbose=self.args.verbose,
+        )
+        if error:
+            return error
+        if link_result.returncode != 0:
+            details = [f"链接失败（退出码 {link_result.returncode}）"]
+            stderr = _describe_stderr(link_result.stderr, self.args.max_diff_lines)
+            if stderr:
+                details.append(f"stderr：\n{stderr}")
+            return "\n".join(details)
+
+        runtime_input = case.stdin_path.read_bytes() if case.stdin_path else b""
+        run_timeout = (
+            self.args.perf_timeout if case.suite == "performance" else self.args.run_timeout
+        )
+        run_result, error = run_process(
+            [self.qemu, str(binary_path)],
+            stdin_bytes=runtime_input,
+            timeout=run_timeout,
+            cwd=directory,
+            verbose=self.args.verbose,
+        )
+        if error:
+            return error
+
+        details: list[str] = []
+        if case.expected_exit is not None and run_result.returncode != case.expected_exit:
+            details.append(
+                f"程序退出码为 {run_result.returncode}，期望 {case.expected_exit}"
+            )
+
+        expected = case.expected_stdout.read_bytes()
+        mismatch = compare_bytes(
+            "程序标准输出", expected, run_result.stdout, self.args.max_diff_lines
+        )
+        if mismatch:
+            details.append(mismatch)
+
+        if not self.args.ignore_runtime_stderr and run_result.stderr:
+            details.append(
+                "程序标准错误不为空：\n"
+                + _describe_stderr(run_result.stderr, self.args.max_diff_lines)
+            )
+
+        return "\n".join(details) if details else None
+
+
+# ---------------------------------------------------------------------------
+# 输出
+# ---------------------------------------------------------------------------
+
+
+def _styled(text: str, code: str, enabled: bool) -> str:
+    return f"\033[{code}m{text}\033[0m" if enabled else text
+
+
+def _tag(ok: bool, color: bool) -> str:
+    return _styled("PASS", "32", color) if ok else _styled("FAIL", "31", color)
+
+
+def _use_color(args: argparse.Namespace) -> bool:
+    if args.color == "always":
+        return True
+    if args.color == "never":
+        return False
+    return sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+
+
+def run_cases(
+    cases: Sequence[TestCase],
+    runner: Runner,
+    jobs: int,
+    fail_fast: bool,
+    color: bool,
+) -> list[CaseResult]:
+    results: list[CaseResult] = []
+
+    def report(result: CaseResult) -> None:
+        elapsed = f" ({result.elapsed:.2f}s)" if result.case.mode == "asm" else ""
+        print(f"[{_tag(result.ok, color)}] {result.case.name}{elapsed}")
+        results.append(result)
+
+    if jobs <= 1 or fail_fast:
+        for case in cases:
+            result = runner.run_case(case)
+            report(result)
+            if fail_fast and not result.ok:
+                break
+        return results
+
+    order = {id(case): index for index, case in enumerate(cases)}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = {pool.submit(runner.run_case, case): case for case in cases}
+        for future in concurrent.futures.as_completed(futures):
+            report(future.result())
+    results.sort(key=lambda result: order[id(result.case)])
+    return results
+
+
+def print_failure(result: CaseResult, max_diff_lines: int) -> None:
+    print()
+    print(f"{_tag(False, False)} {result.case.name}（{result.case.source}）")
+    detail = _truncate_text(result.detail, max_diff_lines * 3)
+    for line in detail.splitlines():
+        print(f"    {line}")
+
+
+def summarize(results: Sequence[CaseResult], label: str) -> None:
+    if not results:
+        return
+    passed = sum(1 for result in results if result.ok)
+    print(f"  {label}：{passed}/{len(results)} 通过")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    color = _use_color(args)
+
+    modes = [args.mode] if args.mode else list(MODES)
+    discovered: dict[str, list[TestCase]] = {}
+    all_errors: list[str] = []
+    all_warnings: list[str] = []
+
+    for mode in modes:
+        roots = args.paths if args.paths else DEFAULT_ROOTS[mode]
+        cases, errors, warnings = collect_cases(mode, roots, args.opt)
+        discovered[mode] = cases
+        all_errors.extend(errors)
+        all_warnings.extend(warnings)
+
+    for warning in all_warnings:
+        print(f"警告：{warning}", file=sys.stderr)
+    if all_errors:
+        for error in all_errors:
+            print(f"错误：{error}", file=sys.stderr)
+        return 2
+
+    total_cases = sum(len(cases) for cases in discovered.values())
+    if total_cases == 0:
+        print("错误：没有找到任何测试用例。", file=sys.stderr)
+        return 2
+
+    if args.list_only:
+        for mode in modes:
+            for case in discovered[mode]:
+                print(f"{case.mode:5s} {case.name:40s} {case.source}")
+        return 0
+
+    compiler = prepare_compiler(args)
+    print(f"编译器：{compiler}")
+    print(f"仓库根目录：{REPO_ROOT}")
+
+    runner = Runner(args, compiler)
+    all_results: list[CaseResult] = []
+    started = time.perf_counter()
+
+    try:
+        for mode in modes:
+            cases = discovered[mode]
+            if not cases:
+                print(f"\n== {MODE_TITLES[mode]} ==  没有用例，跳过")
+                continue
+            print(f"\n== {MODE_TITLES[mode]} ==  {len(cases)} 个用例")
+            results = run_cases(cases, runner, args.jobs, args.fail_fast, color)
+            all_results.extend(results)
+            if args.fail_fast and any(not result.ok for result in results):
+                break
+    finally:
+        runner.cleanup()
+
+    elapsed = time.perf_counter() - started
+    failures = [result for result in all_results if not result.ok]
+
+    print()
+    print("=" * 68)
+    for mode in modes:
+        summarize([result for result in all_results if result.case.mode == mode], MODE_TITLES[mode])
+    print(
+        f"总计 {len(all_results)} 个用例：通过 {len(all_results) - len(failures)}，"
+        f"失败 {len(failures)}，用时 {elapsed:.1f}s"
+    )
+
+    if args.keep:
+        print(f"中间产物保留在：{runner.work_root}")
+
+    if failures:
+        print()
+        print("失败详情：")
+        for result in failures:
+            print_failure(result, args.max_diff_lines)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
