@@ -1,4 +1,12 @@
 build/
 cmake-build-*/
-third_party/toyc/libtoyc.a
 *.o
+compiler
+
+# 静态库
+third_party/toyc/libtoyc.a
+
+# tests/test.py 生成的测试日志
+tests/lexical.log
+tests/syntax.log
+tests/codegen.log

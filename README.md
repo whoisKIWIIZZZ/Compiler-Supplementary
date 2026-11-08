@@ -1,11 +1,5 @@
 # ToyC 编译器（Pineapple-Snow-iii）
 
-
-## how to use CMake
-```shell
-cmake -S . -B build && make -C build && ./compiler -token < tests/lexical/l01_keywords.c 
-```
-`tests/lexical/l01_keywords.c `只是一个实例,你可以随意调换.
 ## 项目概述
 
 本项目为武汉大学计算机学院《编译系统实践》课程实验。目标为实现一个针对 ToyC 语言的编译器，将源程序编译为 RISC-V 64（RV64GC）汇编代码，链接课程静态运行时库 `libtoyc.a`，并在 `qemu-riscv64` 模拟器中执行验证。
