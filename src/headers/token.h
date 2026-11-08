@@ -12,8 +12,8 @@
 #include "diagnostics.h"
 
 
-// 下面这个 enum 故意让多个值挤在一行。clang-format 没有"每行放几个"的选项，
-// 只能整体跳过。注意标记行后面不能跟任何文字，跟了就不生效。
+// 下面这个 enum 故意让多个值挤在一行. clang-format 没有"每行放几个"的选项,
+// 只能整体跳过. 注意标记行后面不能跟任何文字, 跟了就不生效.
 // clang-format off
 enum class TokenKind {
     // 标识符 / 常量

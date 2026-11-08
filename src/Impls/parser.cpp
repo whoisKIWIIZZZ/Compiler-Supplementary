@@ -73,7 +73,7 @@ class Parser {
         return false;
     }
 
-    // 语句级同步：保留 }、if、while、return 给外层继续处理。
+    // 语句级同步: 保留 }、if、while、return 给外层继续处理.
     void sync() {
         while (!at(TokenKind::Eof) && !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
                !at(TokenKind::KwIf) && !at(TokenKind::KwWhile) && !at(TokenKind::KwReturn)) {
@@ -92,7 +92,7 @@ class Parser {
         return diags.all().size();
     }
 
-    // 表达式已报错时直接同步到语句边界，避免同一错误再触发缺少分号。
+    // 表达式已报错时直接同步到语句边界, 避免同一错误再触发缺少分号.
     void finish_stmt(size_t before) {
         if (error_count() > before) {
             sync();
@@ -192,7 +192,7 @@ class Parser {
         }
         if (at(TokenKind::KwReturn)) return parse_return();
         if (at(TokenKind::KwElse)) {
-            // 多余的 else：报告后跳过其子语句，避免破坏外层花括号配对。
+            // 多余的 else: 报告后跳过其子语句, 避免破坏外层花括号配对.
             const Token& keyword = advance();
             diags.error(keyword.loc, "unexpected 'else'");
             if (!at(TokenKind::Semicolon) && !at(TokenKind::RBrace) && !at(TokenKind::Eof)) {
@@ -284,7 +284,7 @@ class Parser {
         }
         expect(TokenKind::RParen, "Lack of ')'");
 
-        // 缺少左括号时条件已不可靠，同步到语句边界，避免把后续语句当作循环体。
+        // 缺少左括号时条件已不可靠, 同步到语句边界, 避免把后续语句当作循环体.
         if (!has_lparen) {
             if (at(TokenKind::LBrace)) {
                 stmt->body = parse_block();
