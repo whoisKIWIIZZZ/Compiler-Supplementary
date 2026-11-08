@@ -35,7 +35,6 @@ enum class TokenKind {
 };
 // clang-format on
 
-
 struct Token {
     TokenKind kind = TokenKind::Eof;
     std::string lexeme;   // 源文本原样, 如 "main", "<=", "123"

@@ -9,9 +9,11 @@ struct scan_res {
 inline bool isLetter(char ch) {
     return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 }
+
 inline bool isDigit(char ch) {
     return ch >= '0' && ch <= '9';
 }
+
 inline void advance(string_view s, int& p, int& l, int& c) {
     if (s[p] == '\n') {
         l++;
