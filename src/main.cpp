@@ -1,7 +1,4 @@
 // : ./compiler (-token | -ast | -ir | -asm) [-opt] < input.c > output
-//   * 从 stdin 读源码, 结果写 stdout, 诊断写 stderr.
-//   * 成功退出码 0, 输入有错非 0.
-//   * -opt 没实现时也必须静默接受.
 #include <cstring>
 #include <iostream>
 #include <iterator>
