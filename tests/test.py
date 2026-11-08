@@ -13,13 +13,19 @@ tests/ 下的词法、语法/语义、代码生成三类用例，并给出可读
             tests/codegen/performance/**.c 用 qemu-riscv64 运行，比较 .out、.exit
                                            性能用例默认多传一个 -opt
 
-上游构建接口（Make）：
+上游构建接口（CMake / Make）：
 
-    默认在仓库根目录执行 ``make``，然后依次查找 build/compiler、compiler、
-    build/toyc、toyc、bin/compiler、bin/toyc。Makefile 的目标名或产物路径不同时，用
-    ``--make-target`` / ``--compiler`` 指定；也可以设置 TOYC_COMPILER 等环境
-    变量直接跳过 make。构建命令、链接器、模拟器和运行时库均可通过命令行参数
-    或环境变量覆盖，具体见 ``--help``。
+    未指定 --compiler 时，脚本先找构建配置并自动构建：
+
+        1. 有 CMakeLists.txt → cmake -S <源码目录> -B build
+                              cmake --build build
+        2. 没有 CMake 但有 Makefile → make
+        3. 都没有 → 不构建，直接查找已存在的编译器
+
+    构建后依次查找 build/compiler、compiler、build/toyc、toyc、bin/compiler、
+    bin/toyc，并额外在 --build-dir 下查找。可用 --build-system 强制指定
+    cmake/make/none，或直接用 --compiler 指向已构建好的编译器。构建命令、
+    链接器、模拟器和运行时库均可通过命令行参数或环境变量覆盖，见 ``--help``。
 
     在 Makefile 里接入时建议这样写（``--no-build`` 避免重复构建）：
 
@@ -42,6 +48,18 @@ tests/ 下的词法、语法/语义、代码生成三类用例，并给出可读
     python3 tests/test.py -asm tests/codegen/functional/f01_minimal.c
     python3 tests/test.py -token -v --keep # 保留汇编与可执行文件
 
+输出与日志：
+
+    stdout 只输出每个用例的 PASS/FAIL 结果；失败详情、耗时与汇总全部
+    写入 tests/ 下的固定日志文件：
+
+        -token → tests/lexical.log
+        -ast   → tests/syntax.log
+        -asm   → tests/codegen.log
+
+    日志包含编译器路径、逐用例结果与失败详情，便于事后排查；用 --log-dir
+    改变输出目录，--no-log 关闭日志。构建与工具链信息走 stderr。
+
 退出码：0 全部通过；1 有失败用例；2 构建、配置或工具链错误。
 """
 
@@ -49,10 +67,12 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import datetime
 import difflib
 import itertools
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -71,6 +91,13 @@ MODE_TITLES = {
     "token": "词法分析 (-token)",
     "ast": "语法与语义 (-ast)",
     "asm": "目标代码生成 (-asm)",
+}
+
+# 每个模式的日志固定写到 tests/ 下，--log-dir 可以改目录。
+LOG_NAMES = {
+    "token": "lexical.log",
+    "ast": "syntax.log",
+    "asm": "codegen.log",
 }
 
 # 每种模式默认扫描的目录；命令行传入路径时只扫传入的路径。
@@ -164,15 +191,40 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="要评测的源文件或目录；省略时使用该模式的默认目录",
     )
 
-    build_group = parser.add_argument_group("构建（Make）")
+    build_group = parser.add_argument_group("构建（CMake / Make）")
     build_mode = build_group.add_mutually_exclusive_group()
     build_mode.add_argument(
         "--build", dest="build", action="store_true", default=None,
-        help="强制执行 make（默认：未指定 --compiler 且存在 Makefile 时执行）",
+        help="强制构建（默认：未指定 --compiler 且找到构建配置时构建）",
     )
     build_mode.add_argument(
         "--no-build", dest="build", action="store_false",
-        help="跳过 make，直接使用已构建好的编译器",
+        help="跳过构建，直接使用已构建好的编译器",
+    )
+    build_group.add_argument(
+        "--build-system", choices=("auto", "cmake", "make", "none"), default="auto",
+        help="构建系统（默认 auto：优先 CMakeLists.txt，其次 Makefile）",
+    )
+    build_group.add_argument(
+        "--source-dir", "--make-dir", dest="source_dir", default=str(REPO_ROOT),
+        metavar="目录",
+        help="构建配置所在目录：CMakeLists.txt 或 Makefile（默认仓库根目录）",
+    )
+    build_group.add_argument(
+        "--build-dir", default=str(REPO_ROOT / "build"), metavar="目录",
+        help="CMake 构建目录（默认 build/）",
+    )
+    build_group.add_argument(
+        "--cmake-command", default=os.environ.get("CMAKE", "cmake"),
+        help="cmake 命令（默认取环境变量 CMAKE，否则 cmake）",
+    )
+    build_group.add_argument(
+        "--cmake-arg", action="append", default=[], metavar="参数",
+        help="额外传给 cmake 配置阶段的参数，可重复，例如 --cmake-arg=-DCMAKE_BUILD_TYPE=Debug",
+    )
+    build_group.add_argument(
+        "--build-jobs", type=int, default=0, metavar="N",
+        help="构建并发数，0 表示交给构建系统决定（默认 0）",
     )
     build_group.add_argument(
         "--make-command", default=os.environ.get("MAKE", "make"),
@@ -187,16 +239,12 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="额外传给 make 的参数，可重复，例如 --make-arg=-j8",
     )
     build_group.add_argument(
-        "--make-dir", default=str(REPO_ROOT), metavar="目录",
-        help="执行 make 的目录（默认仓库根目录）",
-    )
-    build_group.add_argument(
         "--build-timeout", type=float, default=600.0, metavar="秒",
-        help="make 的超时时间（默认 600 秒）",
+        help="单次构建命令的超时时间（默认 600 秒）",
     )
     build_group.add_argument(
         "--compiler", default=os.environ.get("TOYC_COMPILER"), metavar="路径",
-        help="编译器可执行文件；指定后默认不再执行 make（相对路径按当前目录解析）",
+        help="编译器可执行文件；指定后默认不再构建（相对路径按当前目录解析）",
     )
 
     tool_group = parser.add_argument_group("链接与运行工具链")
@@ -253,7 +301,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--fail-fast", action="store_true", help="遇到第一个失败就停止"
     )
     run_group.add_argument(
-        "-v", "--verbose", action="store_true", help="打印实际执行的命令"
+        "-v", "--verbose", action="store_true",
+        help="把实际执行的命令打印到 stderr"
     )
     run_group.add_argument(
         "--keep", action="store_true", help="保留汇编、可执行文件等中间产物"
@@ -270,6 +319,16 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="彩色输出（默认 auto）",
     )
 
+    log_group = parser.add_argument_group("日志")
+    log_group.add_argument(
+        "--log-dir", default=str(TESTS_ROOT), metavar="目录",
+        help="日志输出目录（默认 tests/）；每个模式写一个固定文件",
+    )
+    log_group.add_argument(
+        "--no-log", dest="write_log", action="store_false", default=True,
+        help="不写日志文件",
+    )
+
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("--jobs 必须大于等于 1")
@@ -277,6 +336,10 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         parser.error("超时时间必须大于 0")
     if args.build_timeout <= 0:
         parser.error("--build-timeout 必须大于 0")
+    if args.build_jobs < 0:
+        parser.error("--build-jobs 必须大于等于 0")
+    if args.build and args.build_system == "none":
+        parser.error("--build 与 --build-system none 不能同时使用")
     if args.max_diff_lines < 1:
         parser.error("--max-diff-lines 必须大于等于 1")
     if args.paths and args.mode is None:
@@ -475,7 +538,11 @@ def run_process(
 ) -> tuple[subprocess.CompletedProcess[bytes] | None, str | None]:
     """执行命令并捕获输出；超时或无法执行时返回错误说明。"""
     if verbose:
-        print(f"    $ {' '.join(str(part) for part in command)}")
+        print(
+            f"    $ {' '.join(str(part) for part in command)}",
+            file=sys.stderr,
+            flush=True,
+        )
     try:
         completed = subprocess.run(
             [str(part) for part in command],
@@ -587,29 +654,113 @@ def find_makefile(directory: Path) -> Path | None:
     return None
 
 
-def run_make(args: argparse.Namespace) -> None:
-    make_command = _which_or_path(args.make_command, "make 命令", "--make-command")
-    make_dir = Path(args.make_dir).expanduser().resolve()
-    if not make_dir.is_dir():
-        die(f"--make-dir 不是目录：{make_dir}")
+def _print_build_output(output: bytes | str | None) -> None:
+    """构建失败时把完整输出写到 stderr，避免污染 stdout。"""
+    if not output:
+        return
+    if isinstance(output, bytes):
+        text = output.decode("utf-8", "backslashreplace")
+    else:
+        text = output
+    text = text.rstrip()
+    if text:
+        print(text, file=sys.stderr)
 
-    command = [make_command, *args.make_arg]
+
+def _run_build_command(
+    command: Sequence[str], cwd: Path, timeout: float, label: str
+) -> None:
+    """执行一条构建命令；失败或超时输出构建日志后以退出码 2 结束。"""
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=str(cwd),
+            timeout=timeout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        _print_build_output(exc.output)
+        die(f"{label}超时（{timeout:g} 秒）")
+    except OSError as exc:
+        die(f"无法执行 {command[0]}：{exc}")
+    if completed.returncode != 0:
+        _print_build_output(completed.stdout)
+        die(f"{label}失败，退出码 {completed.returncode}")
+
+
+def run_make(args: argparse.Namespace, source_dir: Path) -> None:
+    make_command = _which_or_path(args.make_command, "make 命令", "--make-command")
+    if not source_dir.is_dir():
+        die(f"--source-dir 不是目录：{source_dir}")
+
+    command = [make_command]
+    if args.build_jobs:
+        command.append(f"-j{args.build_jobs}")
+    command.extend(args.make_arg)
     if args.make_target:
         command.append(args.make_target)
 
-    print(f"构建：{' '.join(command)}（目录 {make_dir}）")
-    try:
-        completed = subprocess.run(command, cwd=str(make_dir), timeout=args.build_timeout)
-    except subprocess.TimeoutExpired:
-        die(f"make 超时（{args.build_timeout:g} 秒）")
-    except OSError as exc:
-        die(f"无法执行 make：{exc}")
-    if completed.returncode != 0:
-        die(f"make 失败，退出码 {completed.returncode}")
+    if args.verbose:
+        print(
+            f"构建：{' '.join(command)}（目录 {source_dir}）",
+            file=sys.stderr,
+            flush=True,
+        )
+    _run_build_command(command, source_dir, args.build_timeout, "make ")
+
+
+def run_cmake(args: argparse.Namespace, source_dir: Path) -> None:
+    cmake = _which_or_path(args.cmake_command, "cmake 命令", "--cmake-command")
+    build_dir = Path(args.build_dir).expanduser().resolve()
+    build_dir.mkdir(parents=True, exist_ok=True)
+
+    # 先配置再构建；用户显式给出的 -DCMAKE_BUILD_TYPE 优先于默认 Release。
+    configure = [cmake, "-S", str(source_dir), "-B", str(build_dir)]
+    if not any(arg.startswith("-DCMAKE_BUILD_TYPE") for arg in args.cmake_arg):
+        configure.append("-DCMAKE_BUILD_TYPE=Release")
+    configure.extend(args.cmake_arg)
+    if args.verbose:
+        print(
+            f"构建：{' '.join(configure)}（目录 {source_dir}）",
+            file=sys.stderr,
+            flush=True,
+        )
+    _run_build_command(configure, source_dir, args.build_timeout, "cmake 配置")
+
+    build = [cmake, "--build", str(build_dir)]
+    if args.build_jobs:
+        build.extend(["--parallel", str(args.build_jobs)])
+    if args.verbose:
+        print(f"构建：{' '.join(build)}", file=sys.stderr, flush=True)
+    _run_build_command(build, source_dir, args.build_timeout, "cmake 构建")
+
+
+def detect_build_system(args: argparse.Namespace, source_dir: Path) -> str | None:
+    """返回 cmake / make；没有可用构建配置时返回 None。"""
+    if args.build_system != "auto":
+        return None if args.build_system == "none" else args.build_system
+    if (source_dir / "CMakeLists.txt").is_file():
+        return "cmake"
+    if find_makefile(source_dir) is not None:
+        return "make"
+    return None
+
+
+def run_build(args: argparse.Namespace, source_dir: Path, system: str) -> None:
+    if system == "cmake":
+        run_cmake(args, source_dir)
+    elif system == "make":
+        run_make(args, source_dir)
+    else:
+        die("没有可用的构建配置（需要 CMakeLists.txt 或 Makefile）")
 
 
 def prepare_compiler(args: argparse.Namespace) -> Path:
-    """按上游 Make 约定构建并定位编译器。"""
+    """按上游 CMake/Make 约定构建并定位编译器。"""
+    source_dir = Path(args.source_dir).expanduser().resolve()
+    build_dir = Path(args.build_dir).expanduser().resolve()
+
     explicit = args.compiler
     if explicit:
         path = Path(explicit).expanduser()
@@ -617,21 +768,30 @@ def prepare_compiler(args: argparse.Namespace) -> Path:
             path = Path.cwd() / path
         path = path.resolve()
         if args.build:
-            run_make(args)
+            system = detect_build_system(args, source_dir)
+            if system is None:
+                die("--build 需要 CMakeLists.txt 或 Makefile；或用 --compiler 直接指定")
+            run_build(args, source_dir, system)
         if not path.is_file() or not os.access(path, os.X_OK):
             die(f"--compiler 指定的文件不存在或不可执行：{path}")
         return path
 
-    make_dir = Path(args.make_dir).expanduser().resolve()
-    makefile = find_makefile(make_dir)
+    system = detect_build_system(args, source_dir)
     should_build = args.build
     if should_build is None:
-        should_build = makefile is not None
+        should_build = system is not None
     if should_build:
-        run_make(args)
+        if system is None:
+            die(
+                f"在 {source_dir} 没有找到 CMakeLists.txt 或 Makefile；"
+                "请先用 --compiler 指定编译器，或用 --source-dir 指向构建配置目录"
+            )
+        run_build(args, source_dir, system)
 
-    search_roots = [make_dir] if make_dir != REPO_ROOT else []
-    search_roots.append(REPO_ROOT)
+    search_roots: list[Path] = []
+    for base in (source_dir, REPO_ROOT, build_dir):
+        if base not in search_roots:
+            search_roots.append(base)
     for base in search_roots:
         for relative in COMPILER_CANDIDATES:
             candidate = (base / relative).resolve()
@@ -639,16 +799,13 @@ def prepare_compiler(args: argparse.Namespace) -> Path:
                 return candidate
 
     searched = "、".join(COMPILER_CANDIDATES)
-    if make_dir == REPO_ROOT:
-        searched_in = f"已查找：{searched}"
-    else:
-        searched_in = f"已在 {make_dir} 和 {REPO_ROOT} 下查找：{searched}"
+    roots = "、".join(str(root) for root in search_roots)
     hint = (
-        "没有找到编译器。请确认 Makefile 的默认目标会构建它，"
-        f"或用 --compiler 指定（{searched_in}）。"
+        "没有找到编译器。请确认构建系统会生成它，"
+        f"或用 --compiler 指定（已查找：{roots}，候选：{searched}）。"
     )
-    if makefile is None:
-        hint = "仓库根目录没有 Makefile。" + hint
+    if system is None and args.build_system == "auto":
+        hint = "没有找到 CMakeLists.txt 或 Makefile。" + hint
     die(hint)
 
 
@@ -660,14 +817,18 @@ def prepare_compiler(args: argparse.Namespace) -> Path:
 class Runner:
     """执行单个用例，持有工具链与超时配置。"""
 
-    def __init__(self, args: argparse.Namespace, compiler: Path):
+    def __init__(self, args: argparse.Namespace, compiler: Path, needs_toolchain: bool):
         self.args = args
         self.compiler = compiler
-        self.cc = _which_or_path(args.cc, "链接器", "--cc")
-        self.qemu = _which_or_path(args.qemu, "模拟器", "--qemu")
-        self.libtoyc = Path(args.libtoyc).expanduser().resolve()
-        if not self.libtoyc.is_file():
-            die(f"找不到运行时库 libtoyc.a：{self.libtoyc}")
+        self.cc: str | None = None
+        self.qemu: str | None = None
+        self.libtoyc: Path | None = None
+        if needs_toolchain:
+            self.cc = _which_or_path(args.cc, "链接器", "--cc")
+            self.qemu = _which_or_path(args.qemu, "模拟器", "--qemu")
+            self.libtoyc = Path(args.libtoyc).expanduser().resolve()
+            if not self.libtoyc.is_file():
+                die(f"找不到运行时库 libtoyc.a：{self.libtoyc}")
         self.work_root = Path(tempfile.mkdtemp(prefix="toyc-tests-"))
         self._case_ids = itertools.count()
 
@@ -740,6 +901,8 @@ class Runner:
         return directory
 
     def _run_asm(self, case: TestCase) -> str | None:
+        if self.cc is None or self.qemu is None or self.libtoyc is None:
+            return "内部错误：代码生成用例缺少 RISC-V 工具链配置"
         directory = self._case_dir(case)
         source = case.source.read_bytes()
 
@@ -858,8 +1021,7 @@ def run_cases(
     results: list[CaseResult] = []
 
     def report(result: CaseResult) -> None:
-        elapsed = f" ({result.elapsed:.2f}s)" if result.case.mode == "asm" else ""
-        print(f"[{_tag(result.ok, color)}] {result.case.name}{elapsed}")
+        print(f"[{_tag(result.ok, color)}] {result.case.name}", flush=True)
         results.append(result)
 
     if jobs <= 1 or fail_fast:
@@ -879,19 +1041,81 @@ def run_cases(
     return results
 
 
-def print_failure(result: CaseResult, max_diff_lines: int) -> None:
-    print()
-    print(f"{_tag(False, False)} {result.case.name}（{result.case.source}）")
-    detail = _truncate_text(result.detail, max_diff_lines * 3)
-    for line in detail.splitlines():
-        print(f"    {line}")
+# ---------------------------------------------------------------------------
+# 日志
+# ---------------------------------------------------------------------------
 
 
-def summarize(results: Sequence[CaseResult], label: str) -> None:
-    if not results:
-        return
+def _log_path(args: argparse.Namespace, mode: str) -> Path:
+    return Path(args.log_dir).expanduser().resolve() / LOG_NAMES[mode]
+
+
+def _log_result_line(result: CaseResult) -> str:
+    elapsed = f" ({result.elapsed:.2f}s)" if result.case.mode == "asm" else ""
+    status = "PASS" if result.ok else "FAIL"
+    return f"[{status}] {result.case.name}{elapsed}"
+
+
+def render_log(
+    mode: str,
+    compiler: Path,
+    results: Sequence[CaseResult],
+    elapsed: float,
+    stopped_early: bool,
+) -> str:
+    """生成单个模式的日志正文；纯文本、不带颜色控制符。"""
     passed = sum(1 for result in results if result.ok)
-    print(f"  {label}：{passed}/{len(results)} 通过")
+    failed = len(results) - passed
+    lines = [
+        f"# ToyC 编译器测试日志：{MODE_TITLES[mode]}",
+        "# 由 tests/test.py 生成，可随时删除或覆盖。",
+        "",
+        f"时间：{datetime.datetime.now().astimezone().strftime('%Y-%m-%d %H:%M:%S %z')}",
+        f"命令：{shlex.join([sys.executable, *sys.argv])}",
+        f"编译器：{compiler}",
+        f"仓库根目录：{REPO_ROOT}",
+        "",
+        f"结果：共 {len(results)} 个用例，通过 {passed}，失败 {failed}，"
+        f"用时 {elapsed:.2f}s",
+    ]
+    if stopped_early:
+        lines.append("说明：--fail-fast 已提前停止，以下仅包含停止前执行的用例。")
+    lines.append("")
+    lines.append("-" * 72)
+    for result in results:
+        lines.append(_log_result_line(result))
+        if not result.ok:
+            detail = result.detail or "（没有更多信息）"
+            for line in detail.splitlines():
+                lines.append(f"    {line}")
+    lines.append("-" * 72)
+    lines.append(
+        f"汇总：通过 {passed}，失败 {failed}，共 {len(results)}，用时 {elapsed:.2f}s"
+    )
+    return "\n".join(lines) + "\n"
+
+
+def save_log(
+    args: argparse.Namespace,
+    mode: str,
+    compiler: Path,
+    results: Sequence[CaseResult],
+    elapsed: float,
+    stopped_early: bool,
+) -> Path | None:
+    """把某个模式的结果写入固定日志；写失败只在 stderr 提示，不影响评测。"""
+    if not args.write_log:
+        return None
+    path = _log_path(args, mode)
+    text = render_log(mode, compiler, results, elapsed, stopped_early)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+    except OSError as exc:
+        print(f"警告：无法写入日志 {path}：{exc}", file=sys.stderr)
+        return None
+    return path
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -929,49 +1153,38 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     compiler = prepare_compiler(args)
-    print(f"编译器：{compiler}")
-    print(f"仓库根目录：{REPO_ROOT}")
 
-    runner = Runner(args, compiler)
+    needs_toolchain = any(
+        case.mode == "asm" for cases in discovered.values() for case in cases
+    )
+    runner = Runner(args, compiler, needs_toolchain)
     all_results: list[CaseResult] = []
-    started = time.perf_counter()
+    stopped_early = False
 
     try:
         for mode in modes:
             cases = discovered[mode]
             if not cases:
-                print(f"\n== {MODE_TITLES[mode]} ==  没有用例，跳过")
+                save_log(args, mode, compiler, [], 0.0, False)
                 continue
-            print(f"\n== {MODE_TITLES[mode]} ==  {len(cases)} 个用例")
+            mode_started = time.perf_counter()
             results = run_cases(cases, runner, args.jobs, args.fail_fast, color)
+            mode_elapsed = time.perf_counter() - mode_started
             all_results.extend(results)
-            if args.fail_fast and any(not result.ok for result in results):
+
+            stopped_early = args.fail_fast and any(
+                not result.ok for result in results
+            )
+            save_log(args, mode, compiler, results, mode_elapsed, stopped_early)
+            if stopped_early:
                 break
     finally:
         runner.cleanup()
 
-    elapsed = time.perf_counter() - started
     failures = [result for result in all_results if not result.ok]
-
-    print()
-    print("=" * 68)
-    for mode in modes:
-        summarize([result for result in all_results if result.case.mode == mode], MODE_TITLES[mode])
-    print(
-        f"总计 {len(all_results)} 个用例：通过 {len(all_results) - len(failures)}，"
-        f"失败 {len(failures)}，用时 {elapsed:.1f}s"
-    )
-
     if args.keep:
-        print(f"中间产物保留在：{runner.work_root}")
-
-    if failures:
-        print()
-        print("失败详情：")
-        for result in failures:
-            print_failure(result, args.max_diff_lines)
-        return 1
-    return 0
+        print(f"中间产物保留在：{runner.work_root}", file=sys.stderr)
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
