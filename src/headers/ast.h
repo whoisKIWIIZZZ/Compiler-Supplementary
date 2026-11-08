@@ -30,108 +30,118 @@ using namespace std;
 
 // ---------------------------------------------------------------- 表达式
 
+/* 表达式节点的种类. loc 取哪个 Token 见每个取值后面的注释, 字段用法见 struct Expr. */
 enum class ExprKind {
-    NUMBER,    // 整数常量          用到: value          loc: 常量 Token
-    VARIABLE,  // 变量引用          用到: name           loc: 名字 Token
-    UNARY,     // 一元运算 op lhs   用到: unary_op, lhs  loc: 运算符 Token
-    BINARY,    // 二元运算 lhs op rhs  用到: binary_op, lhs, rhs  loc: 运算符 Token (除零报这一行)
-    CALL,      // 函数调用          用到: name, args     loc: 函数名 Token
+    NUMBER,    // 整数常量. loc 取常量 Token
+    VARIABLE,  // 变量引用. loc 取名字 Token
+    UNARY,     // 一元运算 op lhs. loc 取运算符 Token
+    BINARY,    // 二元运算 lhs op rhs. loc 取运算符 Token; 常量除零报这一行
+    CALL,      // 函数调用 name(args). loc 取函数名 Token
 };
 
+/* 一元运算符. */
 enum class UnaryOp {
-    PLUS,   // +x
-    MINUS,  // -x
-    NOT,    // !x, 结果为 0 或 1
+    PLUS,   // +x, 结果等于 x
+    MINUS,  // -x, 结果等于 0 - x
+    NOT,    // !x, x 为 0 得 1, 否则得 0
 };
 
+/* 二元运算符. 关系与逻辑运算的结果是 0 或 1, 逻辑运算短路求值. */
 // 下面这个 enum 故意让多个值挤在一行. clang-format 没有"每行放几个"的选项,
 // 只能整体跳过. 注意标记行后面不能跟任何文字, 跟了就不生效.
 // clang-format off
 enum class BinaryOp
 {
-    ADD, SUB, MUL, DIV, MOD,  // 算术:  + - * / %
-    LT, GT, LE, GE, EQ, NE,   // 关系:  < > <= >= == !=, 结果为 0 或 1
-    AND, OR,                  // 逻辑:  && ||, 短路求值, 结果为 0 或 1
+    ADD, SUB, MUL, DIV, MOD,  // 算术: + - * / %, DIV 与 MOD 除数为 0 时报错
+    LT, GT, LE, GE, EQ, NE,   // 关系: < > <= >= == !=, 结果为 0 或 1
+    AND, OR,                  // 逻辑: && ||, 短路求值, 结果为 0 或 1
 };
 // clang-format on
 
+/* 表达式节点. kind 决定下面哪些字段有效. */
 struct Expr {
     ExprKind kind = ExprKind::NUMBER;
-    SourceLoc loc;
+    SourceLoc loc;  // 报错位置
 
-    long long value = 0;                   // NUMBER: 常量的值 (正数, 负号是 UNARY MINUS)
-    string name;                      // VARIABLE: 变量名;  CALL: 被调函数名
-    UnaryOp unary_op = UnaryOp::PLUS;      // UNARY
-    BinaryOp binary_op = BinaryOp::ADD;    // BINARY
-    Expr* lhs = nullptr;                   // UNARY: 操作数;  BINARY: 左操作数
-    Expr* rhs = nullptr;                   // BINARY: 右操作数
-    vector<Expr*> args;               // CALL: 实参, 源码顺序, IR 生成时从左到右求值
+    long long value = 0;                 // NUMBER: 常量的值, 存正数, 负号由 UNARY MINUS 表示
+    string name;                         // VARIABLE: 变量名; CALL: 被调函数名
+    UnaryOp unary_op = UnaryOp::PLUS;    // UNARY
+    BinaryOp binary_op = BinaryOp::ADD;  // BINARY
+    Expr* lhs = nullptr;                 // UNARY: 操作数; BINARY: 左操作数
+    Expr* rhs = nullptr;                 // BINARY: 右操作数
+    vector<Expr*> args;                  // CALL: 实参, 源码顺序, IR 生成时从左到右求值
 };
 
 // ---------------------------------------------------------------- 语句
 
+/* 语句节点的种类. loc 取哪个 Token 见每个取值后面的注释, 字段用法见 struct Stmt. */
 enum class StmtKind {
-    BLOCK,      // { ... }                  用到: stmts, rbrace_loc        loc: '{'
-    EMPTY,      // ;                                                        loc: ';'
-    EXPR,       // Expr ;                   用到: expr                     loc: 表达式起点
-    ASSIGN,     // ID = Expr ;              用到: name, expr               loc: 左侧名字 Token
-    DECL,       // [const] int ID [= Expr]; 用到: name, is_const, expr     loc: 变量名 Token
-    IF,         // if (cond) then [else]    用到: cond, then_stmt, else_stmt  loc: 'if'
-    WHILE,      // while (cond) body        用到: cond, body               loc: 'while'
-    BREAK,      // break ;                                                  loc: 'break'
-    CONTINUE,   // continue ;                                               loc: 'continue'
-    RETURN,     // return [Expr] ;          用到: expr (可为空)             loc: 'return'
+    BLOCK,     // { ... }. loc 取 '{'
+    EMPTY,     // 空语句 ;. loc 取 ';'
+    EXPR,      // Expr ;. loc 取表达式起点
+    ASSIGN,    // ID = Expr ;. loc 取左侧名字 Token
+    DECL,      // [const] int ID [= Expr] ;. loc 取变量名 Token
+    IF,        // if (cond) then [else]. loc 取 'if'
+    WHILE,     // while (cond) body. loc 取 'while'
+    BREAK,     // break ;. loc 取 'break'
+    CONTINUE,  // continue ;. loc 取 'continue'
+    RETURN,    // return [Expr] ;. loc 取 'return'
 };
 
+/* 语句节点. kind 决定下面哪些字段有效. */
 struct Stmt {
     StmtKind kind = StmtKind::EMPTY;
-    SourceLoc loc;
+    SourceLoc loc;  // 报错位置
 
-    // BLOCK: 块内语句, 源码顺序. 进入 BLOCK 就开一个新作用域 (函数体最外层除外, 见 FuncDef).
+    // BLOCK: 块内语句, 源码顺序. 进入 BLOCK 开一个新作用域, 函数体最外层除外.
     vector<Stmt*> stmts;
-    SourceLoc rbrace_loc;          // BLOCK: '}' 的位置, "int 函数缺少返回" 报这一行
+    SourceLoc rbrace_loc;  // BLOCK: '}' 的位置, "int 函数缺少返回" 报这一行
 
-    string name;              // ASSIGN: 被赋值的变量;  DECL: 声明的变量
-    bool is_const = false;         // DECL: 是否 const int
-    Expr* expr = nullptr;          // EXPR: 表达式;  ASSIGN: 右值;  DECL: 初值 (可为空);
-                                   // RETURN: 返回值 (可为空)
-    Expr* cond = nullptr;          // IF / WHILE: 条件
-    Stmt* then_stmt = nullptr;     // IF: 条件为真时执行
-    Stmt* else_stmt = nullptr;     // IF: else 分支, 没有 else 时为空; else 归属最近的 if,
-                                   //     else if 链就是 else_stmt 里再套一个 IF
-    Stmt* body = nullptr;          // WHILE: 循环体
+    string name;                // ASSIGN: 被赋值的变量; DECL: 声明的变量
+    bool is_const = false;      // DECL: 是否 const int
+    // DECL 与 RETURN 的表达式可以为空, 其余种类该字段必非空.
+    Expr* expr = nullptr;       // EXPR: 表达式; ASSIGN: 右值; DECL: 初值; RETURN: 返回值
+    Expr* cond = nullptr;       // IF / WHILE: 条件
+    Stmt* then_stmt = nullptr;  // IF: 条件为真时执行的分支
+    Stmt* else_stmt = nullptr;  // IF: 条件为假时的分支, 没有 else 时为空; else 归属最近的 if
+    Stmt* body = nullptr;       // WHILE: 循环体
 };
 
 // ---------------------------------------------------------------- 顶层
 
+/* 函数的返回类型. 形参一律 int. */
 enum class Type {
     INT,
     VOID,
 };
 
+/* 一个形参. */
 struct Param {
     string name;
-    SourceLoc loc;  // 形参名 Token
+    SourceLoc loc;  // 形参名的位置
 };
 
+/* 一个函数定义. */
 struct FuncDef {
     Type return_type = Type::INT;
     string name;
-    SourceLoc loc;              // 函数名 Token
-    vector<Param> params;  // 形参都是 int
-    // 函数体, kind 一定是 BLOCK. 形参与函数体最外层语句共用同一个作用域
-    // (所以 `int f(int a) { int a = 1; }` 是重复声明).
+    SourceLoc loc;         // 函数名 Token
+    vector<Param> params;  // 形参, 都是 int
+    // 函数体, kind 一定是 BLOCK. 形参与函数体最外层语句共用同一个作用域,
+    // 所以 `int f(int a) { int a = 1; }` 是重复声明.
     Stmt* body = nullptr;
 };
 
+/* 一个源文件解析出的编译单元. */
 struct CompUnit {
     vector<FuncDef*> funcs;  // 源码顺序, 至少一个
-    SourceLoc end_loc;            // 文件末尾 (Eof Token) 的位置, "缺少 main" 报这一行
+    SourceLoc end_loc;       // 文件末尾 Eof Token 的位置, "缺少 main" 报这一行
 };
 
-/* 创建一个 kind 与 loc 已填好、其余字段为默认值的节点. */
+/* 创建一个 kind 与 loc 已填好、其余字段为默认值的表达式节点. */
 Expr* new_expr(ExprKind kind, SourceLoc loc);
+/* 创建一个 kind 与 loc 已填好、其余字段为默认值的语句节点. */
 Stmt* new_stmt(StmtKind kind, SourceLoc loc);
 
-/* 调试用: 把 AST 缩进打印出来 (不是评测输出, 写到哪里由调用者决定). */
+/* 调试用: 把 AST 缩进打印出来. 不是评测输出, 写到哪里由调用方决定. */
 void dump(CompUnit* unit, ostream& out);

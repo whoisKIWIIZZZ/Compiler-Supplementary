@@ -12,8 +12,7 @@
 #include "diagnostics.h"
 
 
-// 下面这个 enum 故意让多个值挤在一行. clang-format 没有"每行放几个"的选项,
-// 只能整体跳过. 注意标记行后面不能跟任何文字, 跟了就不生效.
+/* 词法单元的种类. 每个关键字、运算符、界符各占一个取值, 不按类别归并. */
 // clang-format off
 enum class TokenKind {
     // 标识符 / 常量
@@ -35,14 +34,17 @@ enum class TokenKind {
 };
 // clang-format on
 
+/* 一个词法单元. kind 决定其余字段是否有意义, 见各字段注释. */
 struct Token {
     TokenKind kind = TokenKind::Eof;
-    std::string lexeme;   // 源文本原样, 如 "main", "<=", "123"
-    SourceLoc loc;        // Token 第一个字符的位置
-    std::int64_t value = 0;  // 仅 IntConst 有意义; 用 64 位存, 是否越界由词法阶段检查
+    std::string lexeme;      // 源文本原样, 如 "main" "<=" "123"
+    SourceLoc loc;           // 第一个字符的位置
+    std::int64_t value = 0;  // 仅 IntConst 有意义; 是否越界由词法阶段检查
 };
 
-/* 规范中的"类型"一栏: 关键字/运算符/界符写成 'int' '<=' '(' ; 其余为 Ident / IntConst. */
+/*  取 TokenKind 在 -token 输出"类型"一栏的文字.
+    k 是待转换的种类. 关键字、运算符、界符写成带单引号的形式, 如 'int' '<=' '(';
+    标识符与整数常量写成 Ident 与 IntConst. */
 inline std::string_view token_spelling(TokenKind k) {
     switch (k) {
         case TokenKind::Ident: return "Ident";
@@ -83,8 +85,9 @@ inline std::string_view token_spelling(TokenKind k) {
     return "?";
 }
 
-/*  -token 的一行 (不含换行) 形如 <序号>:<类型>:<内容>.
-    例如 0:'int':"int"  1:Ident:"main"  13:IntConst:0 */
+/*  拼出 -token 输出里的一行, 不带换行符.
+    index 是 Token 的序号, 从 0 开始; t 是要输出的 Token.
+    结果形如 <序号>:<类型>:<内容>, 例如 0:'int':"int" 与 1:Ident:"main". */
 inline std::string format_token(std::size_t index, const Token& t) {
     std::string line = std::to_string(index);
     line += ':';

@@ -20,6 +20,7 @@ struct Diagnostic {
     std::string message;
 };
 
+/* 报错的收集容器. 前端各阶段调 error() 记报错, 最后由 main.cpp 按模式打印. */
 class Diagnostics {
   public:
     void error(SourceLoc loc, std::string message) {
