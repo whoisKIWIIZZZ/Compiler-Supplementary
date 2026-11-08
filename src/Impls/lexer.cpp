@@ -249,7 +249,7 @@ vector<Token> tokenize(string_view source, Diagnostics& diags) {
     //最后补一个 Eof, 方便 parser 向前看
     Token eof;
     eof.kind = TokenKind::Eof;
-    eof.loc = {t.back().loc.line, col};
+    eof.loc = {t.back().loc.line + 1, col};
     t.push_back(eof);
     return t;
 }
