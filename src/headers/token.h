@@ -42,9 +42,7 @@ struct Token {
     std::int64_t value = 0;  // 仅 IntConst 有意义; 是否越界由词法阶段检查
 };
 
-/*  取 TokenKind 在 -token 输出"类型"一栏的文字.
-    k 是待转换的种类. 关键字、运算符、界符写成带单引号的形式, 如 'int' '<=' '(';
-    标识符与整数常量写成 Ident 与 IntConst. */
+/*  取 TokenKind 在 -token 输出"类型"一栏的文字. */
 inline std::string_view token_spelling(TokenKind k) {
     switch (k) {
         case TokenKind::Ident: return "Ident";
@@ -85,9 +83,7 @@ inline std::string_view token_spelling(TokenKind k) {
     return "?";
 }
 
-/*  拼出 -token 输出里的一行, 不带换行符.
-    index 是 Token 的序号, 从 0 开始; t 是要输出的 Token.
-    结果形如 <序号>:<类型>:<内容>, 例如 0:'int':"int" 与 1:Ident:"main". */
+/* 拼出 -token 输出里的一行, 不带换行符. 结果形如 <序号>:<类型>:<内容>. */
 inline std::string format_token(std::size_t index, const Token& t) {
     std::string line = std::to_string(index);
     line += ':';

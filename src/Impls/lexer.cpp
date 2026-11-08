@@ -22,7 +22,9 @@ inline void advance(string_view s, int& p, int& l, int& c) {
     p++;
 }
 
-/* 算法 4: 跳过空白与注释, 直接改 p, l, c. */
+/*  算法 4 · 跳过空白与注释 (skipWhitespaceAndComment), 见课程 labs/part1-lexer.md.
+    从 s 的 p 位置起跳过空白、行注释与块注释, 同时维护行列号 l 与 c.
+    p、l、c 都是引用, 就地改写; 块注释没有闭合时记一条报错并返回, 位置取注释起始的行列. */
 void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
     int n = s.length();
     while (p < n) {
@@ -62,7 +64,6 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
     }
 }
 
-/* 标识符的形态: [_A-Za-z][_A-Za-z0-9]*. */
 string scanIdentifier(string_view s, int& p, int& c) {
     int st = p;
     while (p < (int)s.length() && (isLetter(s[p]) || isDigit(s[p]) || s[p] == '_')) {
@@ -72,7 +73,6 @@ string scanIdentifier(string_view s, int& p, int& c) {
     return string(s.substr(st, p - st));
 }
 
-/* 整数常量的形态: [0-9]+, 连续的数字整段读成一个 Token. */
 string scanNum(string_view s, int& p, int& c) {
     int st = p;
     while (p < (int)s.length() && isDigit(s[p])) {
@@ -82,7 +82,9 @@ string scanNum(string_view s, int& p, int& c) {
     return string(s.substr(st, p - st));
 }
 
-/* 超过 2147483648 就不再往下算, 防止 long long 溢出; 2147483648 留给 -2147483648. */
+/*  把一串十进制数字转成数值.
+    累加过程一旦超过 2147483648 就立即返回, 不再往下算, 防止 long long 溢出.
+    上界取 2147483648 而不是 2147483647, 让 -2147483648 也能原样返回, 越界由调用方判断. */
 long long value(const string& x) {
     long long v = 0;
     for (char ch : x) {
@@ -122,6 +124,8 @@ const TokenKind dfa_kind[24] = {
     TokenKind::LBrace, TokenKind::RBrace,  TokenKind::Semicolon, TokenKind::Comma,
 };
 
+/*  DFA 的一步转移, 状态编号与接受状态见上面的 dfa_kind.
+    没有对应转移时返回 -1, 调用方据此结束推进. */
 int dfa_step(int st, char ch) {
     if (st == 0) {
         switch (ch) {
@@ -154,7 +158,11 @@ int dfa_step(int st, char ch) {
     return -1;
 }
 
-/* 算法 3: 扫描一个 Token (最长匹配). */
+/*  算法 3 · 扫描单个 Token (Longest-Match scanToken), 见课程 labs/part1-lexer.md.
+    先调 skipsth 跳过空白与注释, 再从 source 的 p 位置起扫一个 Token.
+    p、l、c 是值参, 结果连同 Token 一起用 scan_res 返回, 调用方自己写回.
+    运算符与界符跑 DFA, 按最长匹配回退到最后一个接受状态.
+    遇到非法字符时记一条报错, 消费掉一个字符保证前进, 返回 kind 为 Error 的 Token. */
 scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) {
     skipsth(source, p, l, c, diags);
     int n = source.length();
@@ -167,13 +175,11 @@ scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) 
         return {tok, p, l, c};
     }
     char ch = source[p];
-    //标识符或关键字
     if (isLetter(ch) || ch == '_') {
         tok.lexeme = scanIdentifier(source, p, c);
         tok.kind = keyword(tok.lexeme);
         return {tok, p, l, c};
     }
-    //无符号整数
     if (isDigit(ch)) {
         tok.lexeme = scanNum(source, p, c);
         tok.kind = TokenKind::IntConst;
@@ -181,7 +187,7 @@ scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) 
         if (tok.value > 2147483648LL) diags.error(sl, "integer out of range: " + tok.lexeme);
         return {tok, p, l, c};
     }
-    //运算符和界符: 跑 DFA, 记最后一次接受的位置
+    // 运算符与界符跑 DFA, 记住最后一次接受的状态, 供最长匹配回退.
     int st = 0;
     bool acc = false;
     int ast = 0, ap = 0, al = 0, ac = 0;
@@ -199,12 +205,12 @@ scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) 
     if (acc) {
         p = ap;
         l = al;
-        c = ac;     //回退到最后接受点
+        c = ac;  // 回退到最后接受的位置
         tok.kind = dfa_kind[ast];
         tok.lexeme = string(source.substr(start, p - start));
         return {tok, p, l, c};
     }
-    //非法字符: 报错, 跳过一个字符保证前进
+    // 非法字符: 报错后消费掉一个字符, 保证外层循环不会原地打转.
     diags.error(sl, string("unexpected character ") + source[start]);
     p = start;
     l = sl.line;
@@ -246,7 +252,7 @@ vector<Token> tokenize(string_view source, Diagnostics& diags) {
             t.push_back(tok);
         }
     }
-    //最后补一个 Eof, 方便 parser 向前看
+    // 循环遇到 Eof 就跳出, 这里补一个 Eof 收尾, 让 parser 不需要判越界.
     Token eof;
     eof.kind = TokenKind::Eof;
     eof.loc = {t.back().loc.line + 1, col};

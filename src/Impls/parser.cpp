@@ -1,3 +1,7 @@
+/*  语法分析: 递归下降, 把 Token 序列组成 AST.
+    出错时不停下来, 而是报一条错后用 panic-mode 同步到可以继续的位置, 尽量把全部错误报完.
+    同步集合有两个: sync 停在语句边界, 给语句内部用; sync_top 停在函数定义开头, 给顶层用.
+    内部实现放在匿名命名空间的 Parser 类里. */
 #include "headers/parser.h"
 
 #include <ostream>
@@ -12,6 +16,9 @@ class Parser {
   public:
     Parser(const vector<Token>& tokens, Diagnostics& diags) : toks(tokens), diags(diags) {}
 
+    /*  解析整个编译单元, 循环读取函数定义直到 Eof.
+        不是 int 或 void 开头时报 Lack of function definition 并同步到下一个函数定义.
+        用 before 记下本轮开始的位置, 一轮下来没前进就强推一个 Token, 避免死循环. */
     CompUnit* parse_unit() {
         auto* unit = new CompUnit;
         while (!at(TokenKind::Eof)) {
@@ -73,7 +80,7 @@ class Parser {
         return false;
     }
 
-    // 语句级同步: 保留 }、if、while、return 给外层继续处理.
+    // 语句级同步: 停到 ; } if while return 之前, 把后四个留给外层继续处理.
     void sync() {
         while (!at(TokenKind::Eof) && !at(TokenKind::Semicolon) && !at(TokenKind::RBrace) &&
                !at(TokenKind::KwIf) && !at(TokenKind::KwWhile) && !at(TokenKind::KwReturn)) {
@@ -92,7 +99,7 @@ class Parser {
         return diags.all().size();
     }
 
-    // 表达式已报错时直接同步到语句边界, 避免同一错误再触发缺少分号.
+    // 本轮已经报过错就直接同步, 不再报缺少分号, 避免同一处错误报两遍.
     void finish_stmt(size_t before) {
         if (error_count() > before) {
             sync();
@@ -192,7 +199,7 @@ class Parser {
         }
         if (at(TokenKind::KwReturn)) return parse_return();
         if (at(TokenKind::KwElse)) {
-            // 多余的 else: 报告后跳过其子语句, 避免破坏外层花括号配对.
+            // 多余的 else: 报错后把它后面那条语句解析完再丢掉, 否则花括号会配错对.
             const Token& keyword = advance();
             diags.error(keyword.loc, "unexpected 'else'");
             if (!at(TokenKind::Semicolon) && !at(TokenKind::RBrace) && !at(TokenKind::Eof)) {
@@ -284,7 +291,7 @@ class Parser {
         }
         expect(TokenKind::RParen, "Lack of ')'");
 
-        // 缺少左括号时条件已不可靠, 同步到语句边界, 避免把后续语句当作循环体.
+        // 左括号丢了, 条件表达式已经不可信; 同步到语句边界, 不把后面那条语句当成循环体.
         if (!has_lparen) {
             if (at(TokenKind::LBrace)) {
                 stmt->body = parse_block();
@@ -307,6 +314,10 @@ class Parser {
         return stmt;
     }
 
+    /*  表达式入口, 按优先级分层调用 parse_or 到 parse_primary.
+        每层把文法里的左递归改写成 while 循环, 循环里把已经解出的左操作数和新解出的
+        右操作数并成一个新节点, 所以结合性自然向左. 文法见 headers/ast.h 文件头.
+        每一层都可能返回 nullptr: 子表达式解析失败时直接返回空, 由调用方决定是否继续. */
     Expr* parse_expr() {
         return parse_or();
     }

@@ -39,7 +39,6 @@ enum class ExprKind {
     CALL,      // 函数调用 name(args). loc 取函数名 Token
 };
 
-/* 一元运算符. */
 enum class UnaryOp {
     PLUS,   // +x, 结果等于 x
     MINUS,  // -x, 结果等于 0 - x
@@ -115,13 +114,11 @@ enum class Type {
     VOID,
 };
 
-/* 一个形参. */
 struct Param {
     string name;
     SourceLoc loc;  // 形参名的位置
 };
 
-/* 一个函数定义. */
 struct FuncDef {
     Type return_type = Type::INT;
     string name;
@@ -132,7 +129,6 @@ struct FuncDef {
     Stmt* body = nullptr;
 };
 
-/* 一个源文件解析出的编译单元. */
 struct CompUnit {
     vector<FuncDef*> funcs;  // 源码顺序, 至少一个
     SourceLoc end_loc;       // 文件末尾 Eof Token 的位置, "缺少 main" 报这一行
