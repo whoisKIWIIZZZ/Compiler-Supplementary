@@ -11,6 +11,9 @@
 #include "headers/diagnostics.h"
 #include "headers/todo.h"
 #include "headers/lexer.h"
+#include "headers/parser.h"
+#include "headers/ast.h"
+#include "headers/sema.h"
 
 using namespace std;
 enum class Mode { None, Token, Ast, Ir, Asm };
@@ -43,7 +46,7 @@ int run(int argc, char** argv) {
 
     Diagnostics diags;//输出错误的一个helper类
 
-    // pt1
+    // pt1->fy
     const vector<Token> tokens = tokenize(source, diags);
     if (mode == Mode::Token) {
         // 词法错误只写 stderr; 合法 Token 照常输出.
@@ -54,7 +57,26 @@ int run(int argc, char** argv) {
         diags.print_human(cerr);
         return diags.has_errors() ? 1 : 0;
     }
-    
+
+    //pt2 & 2.5
+    CompUnit* unit = parse(tokens, diags);
+    if (!diags.has_errors() && kSemaEnabled) check_semantics(unit, diags);
+    if (mode == Mode::Ast) {
+        if (diags.has_errors()) {
+            diags.print_reject(cout);
+            diags.print_human(cerr);
+            return 1;
+        }
+        cout << "accept\n";
+        return 0;
+    }
+    if (diags.has_errors()) {
+        diags.print_human(cerr);
+        return 1;
+    }
+
+
+
 }
 
 int main(int argc, char** argv) {
