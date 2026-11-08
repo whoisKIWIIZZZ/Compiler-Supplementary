@@ -60,7 +60,7 @@ int run(int argc, char** argv) {
         if (diags.has_errors()) {
             diags.print_reject(cout);
             diags.print_human(cerr);
-            return 1;
+            return 0;
         }
         cout << "accept\n";
         return 0;
