@@ -1,7 +1,7 @@
 build/
 cmake-build-*/
 *.o
-compiler
+test.c
 
 # 静态库
 third_party/toyc/libtoyc.a

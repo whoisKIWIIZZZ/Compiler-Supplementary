@@ -34,7 +34,7 @@ class Diagnostics {
     }
 
     // -ast 失败时往 stdout 先写一行 reject, 再按行号升序每行写一个错误.
-    // 每个错误占一行, 格式是 <0-based 行号>; 详细原因由 print_human 写到 stderr.
+    // 每个错误占一行, 格式是 <0-based 行号> [报错信息]; 报错信息可省略.
     void print_reject(std::ostream& out) const {
         std::vector<Diagnostic> sorted = diags_;
         std::stable_sort(
@@ -42,7 +42,9 @@ class Diagnostics {
             [](const Diagnostic& a, const Diagnostic& b) { return a.loc.line < b.loc.line; });
         out << "reject\n";
         for (const Diagnostic& d : sorted) {
-            out << (d.loc.line - 1) << '\n';
+            out << (d.loc.line - 1);
+            if (!d.message.empty()) out << ' ' << d.message;
+            out << '\n';
         }
     }
 
