@@ -1,0 +1,5 @@
+# 课程组材料不入库，只在本机保留。
+# 体积 3.5 MB，且不是我们写的东西。取法见 README.md。
+*
+!.gitignore
+!README.md
