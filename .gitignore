@@ -10,3 +10,4 @@ third_party/toyc/libtoyc.a
 tests/lexical.log
 tests/syntax.log
 tests/codegen.log
+ai-slop/

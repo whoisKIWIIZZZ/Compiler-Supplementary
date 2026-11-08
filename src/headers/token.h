@@ -27,6 +27,8 @@ enum class TokenKind {
     LParen, RParen, LBrace, RBrace, Semicolon, Comma,
     // 输入结束. tokenize() 的结果总以一个 Eof 结尾, 但 -token 不输出它.
     Eof,
+    // 词法错误 (非法字符), 只在 lexer 内部用, 不会出现在 tokenize() 的结果里.
+    Error,
 };
 
 struct Token {
@@ -72,6 +74,7 @@ inline std::string_view token_spelling(TokenKind k) {
         case TokenKind::Semicolon: return "';'";
         case TokenKind::Comma: return "','";
         case TokenKind::Eof: return "EOF";
+        case TokenKind::Error: return "ERROR";
     }
     return "?";
 }
@@ -83,13 +86,9 @@ inline std::string format_token(std::size_t index, const Token& t) {
     line += ':';
     line += token_spelling(t.kind);
     line += ':';
-    if (t.kind == TokenKind::IntConst) {
-        line += std::to_string(t.value);
-    } else {
-        line += '"';
-        line += t.lexeme;
-        line += '"';
-    }
+    line += '"';
+    line += t.lexeme;
+    line += '"';
     return line;
 }
 
