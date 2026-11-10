@@ -4,7 +4,7 @@
 按官方驱动接口（源码走 stdin，结果走 stdout，诊断走 stderr）评测 tests/：
 
     -token  词法分析：比较 .token，并检查编译器退出码为 0
-    -ast    语法与选做语义：比较 .check-ast 首行，不判断编译器退出码
+    -ast    语法与选做语义：比较 .check-ast 首行与后续行首行号，不判断退出码
     -asm    代码生成：生成汇编，链接 libtoyc.a，用 qemu-riscv64 运行，
             比较 .out/.exit；performance 用例默认加 -opt
 
@@ -139,7 +139,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     mode_group.add_argument(
         "-ast", dest="mode", action="store_const", const="ast",
-        help="只评测语法/语义：比较 -ast 的 stdout 首行与 .check-ast 首行",
+        help="只评测语法/语义：比较 -ast 输出的首行与后续行首行号",
     )
     mode_group.add_argument(
         "-asm", dest="mode", action="store_const", const="asm",
@@ -649,6 +649,56 @@ def compare_ast_output(expected: bytes, actual: bytes) -> str | None:
     return "\n".join(parts)
 
 
+def _ast_line_numbers(data: bytes) -> tuple[list[int], str | None]:
+    """提取 -ast 输出首行之后每行开头的 0-based 行号。
+
+    空行跳过；非空行不以数字开头时，返回已提取的行号和格式错误说明。
+    """
+    text = data.decode("utf-8-sig", "backslashreplace")
+    lines = text.splitlines()
+    numbers: list[int] = []
+    for line_index, line in enumerate(lines[1:], 2):
+        content = line.strip()
+        if not content:
+            continue
+        match = re.match(r"(\d+)", content)
+        if match is None:
+            return numbers, f"第 {line_index} 行不以行号开头：{content!r}"
+        numbers.append(int(match.group(1)))
+    return numbers, None
+
+
+def compare_ast_result(expected: bytes, actual: bytes) -> tuple[str | None, str]:
+    """按 -ast 评测规则比较输出，返回 (失败详情, 附加信息)。
+
+    判定条件是首行 accept/reject 相同，且后续每行开头的行号序列相同。
+    报错信息、行尾符等完整文本差异不影响判定，只写入附加信息。
+    """
+    problems: list[str] = []
+    expected_first = _first_line(expected)
+    actual_first = _first_line(actual)
+    if actual_first != expected_first:
+        problems.append(f"第一行不匹配：期望 {expected_first!r}，实际 {actual_first!r}")
+
+    expected_numbers, expected_error = _ast_line_numbers(expected)
+    actual_numbers, actual_error = _ast_line_numbers(actual)
+    if expected_error:
+        problems.append(f"期望输出格式错误：{expected_error}")
+    if actual_error:
+        problems.append(f"实际输出格式错误：{actual_error}")
+    if expected_numbers != actual_numbers:
+        problems.append(
+            f"错误行号不匹配：期望 {expected_numbers}，实际 {actual_numbers}"
+        )
+
+    difference = compare_ast_output(expected, actual)
+    if problems:
+        if difference:
+            problems.append(difference)
+        return "\n".join(problems), ""
+    return None, difference or ""
+
+
 def _describe_stderr(stderr: bytes, max_lines: int) -> str:
     text = stderr.decode("utf-8", "backslashreplace").strip()
     if not text:
@@ -918,18 +968,10 @@ class Runner:
         expected = case.expected_stdout.read_bytes()
         notes = ""
         if case.mode == "ast":
-            difference = compare_ast_output(expected, completed.stdout)
-            expected_first = _first_line(expected)
-            actual_first = _first_line(completed.stdout)
-            if actual_first != expected_first:
-                details.append(
-                    f"第一行不匹配：期望 {expected_first!r}，实际 {actual_first!r}"
-                )
-                if difference:
-                    details.append(difference)
-            elif difference:
-                # -ast 判定只看首行；完整输出差异作为附加信息写入日志。
-                notes = difference
+            # -ast 判定看首行 accept/reject 与后续每行开头的行号，报错信息文本不参与判定。
+            failure, notes = compare_ast_result(expected, completed.stdout)
+            if failure:
+                details.append(failure)
         else:
             mismatch = compare_bytes(
                 "标准输出", expected, completed.stdout, self.args.max_diff_lines

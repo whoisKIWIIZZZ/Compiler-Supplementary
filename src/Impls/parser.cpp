@@ -315,7 +315,8 @@ class Parser {
 
     /*  解析 while ( 条件 ) 语句.
         条件不能为空, 右括号紧跟左括号时报 Lack of expression.
-        缺左括号时条件不可信, 只吃花括号块或同步到语句边界, 不把下一条语句当成循环体. */
+        缺左括号时只报这一条, 不再补报缺右括号, 避免同一条语句连带报出假错误;
+        恢复时只吃花括号块或同步到语句边界, 不把下一条语句当成循环体. */
     Stmt* parse_while() {
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::WHILE, keyword.loc);
@@ -325,9 +326,12 @@ class Parser {
         } else if (!at(TokenKind::RParen) && !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
             stmt->cond = parse_expr();
         }
-        expect(TokenKind::RParen, "Lack of ')'");
 
-        // 左括号丢了, 条件表达式已经不可信; 同步到语句边界, 不把后面那条语句当成循环体.
+        // 左括号丢了, 右括号的位置无从判断; 不补报, 直接进入恢复流程.
+        if (has_lparen) {
+            expect(TokenKind::RParen, "Lack of ')'");
+        }
+
         if (!has_lparen) {
             if (at(TokenKind::LBrace)) {
                 stmt->body = parse_block();
