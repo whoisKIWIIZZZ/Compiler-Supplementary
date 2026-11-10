@@ -295,12 +295,16 @@ class Parser {
         return stmt;
     }
 
-    /*  解析 if ( 条件 ) 语句 [else 语句]. else 就近归属, 由本函数先吃 then 再吃 else 保证. */
+    /*  解析 if ( 条件 ) 语句 [else 语句].
+        条件不能为空, 右括号紧跟左括号时报 Lack of expression.
+        else 就近归属, 由本函数先吃 then 再吃 else 保证. */
     Stmt* parse_if() {
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::IF, keyword.loc);
-        expect(TokenKind::LParen, "Lack of '('");
-        if (!at(TokenKind::RParen) && !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
+        bool has_lparen = expect(TokenKind::LParen, "Lack of '('");
+        if (has_lparen && at(TokenKind::RParen)) {
+            error("Lack of expression");
+        } else if (!at(TokenKind::RParen) && !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
             stmt->cond = parse_expr();
         }
         expect(TokenKind::RParen, "Lack of ')'");
@@ -310,12 +314,15 @@ class Parser {
     }
 
     /*  解析 while ( 条件 ) 语句.
+        条件不能为空, 右括号紧跟左括号时报 Lack of expression.
         缺左括号时条件不可信, 只吃花括号块或同步到语句边界, 不把下一条语句当成循环体. */
     Stmt* parse_while() {
         const Token& keyword = advance();
         auto* stmt = new_stmt(StmtKind::WHILE, keyword.loc);
         bool has_lparen = expect(TokenKind::LParen, "Lack of '('");
-        if (!at(TokenKind::RParen) && !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
+        if (has_lparen && at(TokenKind::RParen)) {
+            error("Lack of expression");
+        } else if (!at(TokenKind::RParen) && !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
             stmt->cond = parse_expr();
         }
         expect(TokenKind::RParen, "Lack of ')'");
