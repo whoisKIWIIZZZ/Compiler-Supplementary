@@ -2,7 +2,7 @@
     源码从 stdin 读, 结果写 stdout, 诊断写 stderr.
     -opt 还没实现时也必须静默接受, 不能往 stdout 写任何提示.
     退出码: 0 正常输出, 1 词法或语法有错, 2 参数错误, 4 遇到未实现的功能.
-    注意 -ast 输出 reject 时返回 0, 与上面这条不一致, 待定. */
+    注意 -token 与 -ast 输出 reject 时仍返回 0: 评测只比较 stdout, 不看退出码. */
 #include <cstring>
 #include <iostream>
 #include <iterator>
@@ -34,12 +34,11 @@ int usage() {
       · 逐个看参数定模式: -token、-ast、-ir、-asm 四选一, -opt 只置优化标志.
         · 遇到不认识的参数, 或看完参数还没定下模式, 调 usage 打印用法后按参数错误返回.
       · 一次性读入 stdin 的全部内容作为源码.
-      · 调 tokenize 扫出 Token; -token 模式在这里输出完就返回.
+      · 调 tokenize 扫出 Token; -token 模式在这里输出完就返回, 有报错时先按 reject 格式列出.
       · 调 parse 组装 AST; 语义分析已启用且语法无错时, 再调 check_semantics.
       · -ast 模式按有没有报错输出 accept 或 reject 后返回; 其余模式有错就只打诊断.
     输出: 进程退出码.
-      · 0 正常输出; 1 词法或语法有错.
-      · -ast 输出 reject 时也返回 0, 与上一条不一致, 以评测脚本的期望为准.
+      · 0 正常输出, 含 -token 与 -ast 输出 reject 的情况; 1 其余模式遇到词法或语法错误.
       · 未实现的功能抛 NotImplemented, 由 main 捕获后转成 4. */
 int run(int argc, char** argv) {
     Mode mode = Mode::None;
@@ -64,13 +63,18 @@ int run(int argc, char** argv) {
     // pt1->fy: 以下是第一部分的调用, 到 -token 分支为止.
     const vector<Token> tokens = tokenize(source, diags);
     if (mode == Mode::Token) {
-        // 词法错误只写 stderr, 合法 Token 照常写到 stdout.
+        // 词法错误按 -ast 的 reject 格式写到 stdout, 后面空一行再列合法 Token;
+        // 给人看的 error 行仍然只写 stderr, 退出码保持 0, 与评测脚本的期望一致.
+        if (diags.has_errors()) {
+            diags.print_reject(cout);
+            cout << '\n';
+        }
         for (size_t i = 0; i < tokens.size(); ++i) {
             if (tokens[i].kind == TokenKind::Eof) break;
             cout << format_token(i, tokens[i]) << '\n';
         }
         diags.print_human(cerr);
-        return diags.has_errors() ? 1 : 0;
+        return 0;
     }
 
     // pt2 & 2.5: 以下是第二部分与 2.5 的调用.

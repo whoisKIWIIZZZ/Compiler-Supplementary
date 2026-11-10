@@ -123,6 +123,30 @@ int dfa_step(int st, char ch) {
     return -1;
 }
 
+/*  p 处一个完整字符的字节数. 首字节是合法的 UTF-8 前缀且后续字节齐全时返回序列长度,
+    否则返回 1, 让错误恢复只消费一个字节. */
+int char_length(string_view s, int p) {
+    unsigned char lead = static_cast<unsigned char>(s[p]);
+    int len = 0;
+    if (lead < 0x80) return 1;
+    if ((lead & 0xE0) == 0xC0) len = 2;
+    else if ((lead & 0xF0) == 0xE0) len = 3;
+    else if ((lead & 0xF8) == 0xF0) len = 4;
+    else return 1;
+    if (p + len > (int)s.length()) return 1;
+    for (int i = 1; i < len; ++i) {
+        if ((static_cast<unsigned char>(s[p + i]) & 0xC0) != 0x80) return 1;
+    }
+    return len;
+}
+
+/*  非法字符在报错里的写法: 反斜杠写两次, 单引号改用双引号括起, 其余原样夹一对单引号. */
+string quoted_char(const string& ch) {
+    if (ch == "'") return "\"'\"";
+    if (ch == "\\") return "'\\\\'";
+    return "'" + ch + "'";
+}
+
 scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) {
     // 跳过空白与注释; 若已到末尾, 下面的 p >= n 分支会返回 Eof.
     skipsth(source, p, l, c, diags);
@@ -175,12 +199,15 @@ scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) 
         tok.lexeme = string(source.substr(start, p - start));
         return {tok, p, l, c};
     }
-    // 非法字符: 报错后消费掉一个字符, 否则外层会卡在原地.
-    diags.error(sl, string("unexpected character ") + source[start]);
+    // 非法字符: 报错后整字符消费掉, 否则外层会卡在原地反复报同一个字符.
+    int len = char_length(source, start);
+    diags.error(sl, "illegal character " + quoted_char(string(source.substr(start, len))));
     p = start;
     l = sl.line;
     c = sl.column;
-    advance(source, p, l, c);
+    for (int i = 0; i < len; ++i) {
+        advance(source, p, l, c);
+    }
     tok.kind = TokenKind::Error;
     return {tok, p, l, c};
 }
