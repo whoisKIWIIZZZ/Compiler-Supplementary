@@ -248,7 +248,7 @@ vector<Token> tokenize(string_view source, Diagnostics& diags) {
     // 循环遇到 Eof 就跳出, 补一个 Eof 收尾, 让 parser 不需要判越界.
     Token eof;
     eof.kind = TokenKind::Eof;
-    eof.loc = {line, col};
+    eof.loc = {t.back().loc.line + 1, col};
     t.push_back(eof);
     return t;
 }
