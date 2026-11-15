@@ -2,7 +2,7 @@
     源码从 stdin 读, 结果写 stdout, 诊断写 stderr.
     -opt 还没实现时也必须静默接受, 不能往 stdout 写任何提示.
     退出码: 0 正常输出, 1 词法或语法有错, 2 参数错误, 4 遇到未实现的功能.
-    注意 -token 与 -ast 输出 reject 时仍返回 0: 评测只比较 stdout, 不看退出码. */
+    注意词法或语法 reject 返回 0, 语义 reject 返回 1; 评测比较 stdout. */
 #include <cstring>
 #include <iostream>
 #include <iterator>
@@ -42,7 +42,7 @@ int usage() {
       · 未实现的功能抛 NotImplemented, 由 main 捕获后转成 4. */
 int run(int argc, char** argv) {
     Mode mode = Mode::None;
-    bool optimize = false;
+    [[maybe_unused]] bool optimize = false;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-token") == 0) mode = Mode::Token;
@@ -79,12 +79,13 @@ int run(int argc, char** argv) {
 
     // pt2 & 2.5: 以下是第二部分与 2.5 的调用.
     CompUnit* unit = parse(tokens, diags);
+    const bool frontend_errors = diags.has_errors();
     if (!diags.has_errors() && kSemaEnabled) check_semantics(unit, diags);
     if (mode == Mode::Ast) {
         if (diags.has_errors()) {
             diags.print_reject(cout);
             diags.print_human(cerr);
-            return 0;
+            return frontend_errors ? 0 : 1;
         }
         cout << "accept\n";
         return 0;
@@ -93,6 +94,8 @@ int run(int argc, char** argv) {
         diags.print_human(cerr);
         return 1;
     }
+    cerr << "requested output mode is not implemented\n";
+    return 4;
 }
 
 /*  进程入口: 把 NotImplemented 转成退出码 4, 其余退出码由 run() 决定. */
