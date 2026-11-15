@@ -40,6 +40,63 @@ Compiler-Practice/
 └── build/                     # 本地构建输出目录（不入库）
 ```
 
+## 当前实现与构建
+
+已实现词法分析、递归下降语法分析与选做语义分析。IR、目标代码生成和优化尚未实现。
+前端采用手写实现，无需 Flex、Bison 或 ANTLR。构建需要 C++17 编译器、CMake 3.20 及以上版本，
+测试使用 Python 3。
+
+```sh
+cmake -S . -B build
+cmake --build build -j2
+./build/compiler -token < tests/lexical/l01_keywords.c
+./build/compiler -ast < tests/syntax/a01_minimal.c
+```
+
+源码从 stdin 读取，评测结果写 stdout，额外诊断写 stderr。`-ast` 通过时输出 `accept`，
+失败时输出 `reject` 和按升序排列的 0 基错误行号。语义错误退出码为 1；
+现有词法、语法 reject 仍返回 0，与课程要求错误时非零退出存在差异。
+`-opt` 静默接受；尚未实现的 `-ir`、`-asm` 模式在前端检查通过后返回 4。
+
+## 语义分析
+
+语义接口位于 `src/headers/sema.h`，实现位于 `src/Impls/sema.cpp`，
+由 `src/main.cpp` 在词法、语法均通过后调用，与语法分析共用 `-ast`。
+检查器不修改 AST，内部维护作用域栈、符号绑定、表达式类型及可选常量值。
+
+已实现的检查包括：
+
+- 同层重复声明、名称使用前声明、名称种类检查、嵌套作用域遮蔽与常量赋值限制。
+- 函数按源码顺序登记，支持自身递归，拒绝前向调用；预置 `int getint()` 与 `void putint(int)`。
+- 函数实参数量、int/void 使用约束、条件和运算数类型、return 类型，以及 `int main()` 签名。
+- 循环外的 break/continue、编译期可确定的除零和取模零。
+- 使用结构化控制流出口集合检查函数出口可达性，处理恒定条件、循环跳转和不可达 return。
+
+诊断按行去重；重复声明保留原绑定，无效表达式抑制连锁类型诊断，独立语句继续检查。
+常量计算超出 32 位有符号整数范围时停止传播，不据此证明条件恒真或恒假。
+
+## 测试与验证范围
+
+```sh
+python3 tests/test.py -token
+python3 tests/test.py -ast
+# 指定外部课程用例目录时，替换为实际路径：
+python3 tests/test.py -ast /path/to/cases20261110/syntax
+```
+
+语法与语义用例存放于 `tests/syntax/`，每个 `.c` 配对 `.check-ast`。
+新增用例覆盖常量赋值、前向调用、缺少返回、常量除零、不可达返回、函数名遮蔽、
+参数重名、void 条件、递归与恒真循环返回。测试日志位于 `tests/*.log`，不纳入版本控制。
+
+本次 macOS ARM64 验证：CMake 构建通过，仓库词法测试 30/30、语法与语义测试 35/35 通过。
+外部 `cases20261110/syntax` 中语义用例 5/5 通过；整个 syntax 集合为 24/25。
+唯一差异是旧 `s05_while_without_condition.check-ast` 要求同一行报错两次，
+而仓库后续修订的基准和 Parser 均只报一次；本次验收忽略该旧基准差异。
+AST 测试脚本不检查编译器退出码，语义 reject 的退出码已另行验证。
+
+尚未验证 Linux 构建及代码生成全链路；后者需要完成目标代码生成并配置 RISC-V 工具链、
+QEMU 和课程运行库。当前结果不代表 `-asm` 或全阶段回归已通过。
+
 ## 参考资料与官方资源
 
 课程官方站点：<https://lightsmilew.github.io/compiler-principles/>
