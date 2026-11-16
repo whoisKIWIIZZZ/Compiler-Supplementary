@@ -114,23 +114,27 @@ enum class Type {
     VOID,
 };
 
+
+/* name,loc */
 struct Param {
     string name;
     SourceLoc loc;  // 形参名的位置
 };
 
+/* type [param] name,loc, statements */
 struct FuncDef {
     Type return_type = Type::INT;
     string name;
-    SourceLoc loc;         // 函数名 Token
-    vector<Param> params;  // 形参, 都是 int
+    SourceLoc loc;       
+    vector<Param> params;  
     // 函数体, kind 一定是 BLOCK. 形参与函数体最外层语句共用同一个作用域,
     // 所以 `int f(int a) { int a = 1; }` 是重复声明.
     Stmt* body = nullptr;
 };
 
+/*functions,*end*_loc*/
 struct CompUnit {
-    vector<FuncDef*> funcs;  // 源码顺序, 至少一个
+    vector<FuncDef*> funcs;  
     SourceLoc end_loc;       // 文件末尾 Eof Token 的位置, "缺少 main" 报这一行
 };
 

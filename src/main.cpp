@@ -76,9 +76,9 @@ int run(int argc, char** argv) {
         return 0;// return value 以希冀测试点为准
     }
 
-    // pt2 & 2.5: 以下是第二部分与 2.5 的调用.
+    // pt2
     CompUnit* unit = parse(tokens, diags);
-    if (!diags.has_errors() && kSemaEnabled) check_semantics(unit, diags);
+    if (!diags.has_errors() && kSemaEnabled) check_semantics(unit, diags);//pt 2.5
     if (mode == Mode::Ast) {
         if (diags.has_errors()) {
             diags.print_reject(cout);

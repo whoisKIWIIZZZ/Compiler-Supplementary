@@ -1,4 +1,4 @@
-/*  语法分析: 递归下降, 把 Token 序列组成 AST.
+/*  递归下降.
     出错时不停下来, 而是报一条错后用 panic-mode 同步到可以继续的位置, 尽量把全部错误报完.
     同步集合有两个: sync 停在语句边界, 给语句内部用; sync_top 停在函数定义开头, 给顶层用.
     文法依据是 headers/ast.h 文件头与 docs/team/Toy-C语法规范.md, 每条文法规则对应一个 parse 方法.
@@ -115,7 +115,7 @@ class Parser {
         before 是进这条语句前 diags 里的报错条数, 用来判断本轮有没有报过错;
         已经报过错就直接同步, 不重复报缺少分号. */
     void finish_stmt(size_t before) {
-        if (error_count() > before) {
+        if (error_count() > before) {//已经报过错就直接同步
             sync();
         } else if (!expect(TokenKind::Semicolon, "Lack of ';'")) {
             sync();
@@ -127,10 +127,11 @@ class Parser {
         有错也返回一个 FuncDef, 由调用方看 diags 决定是否使用. */
     FuncDef* parse_func() {
         const Token& type_tok = advance();
-        auto* fn = new FuncDef;
-        fn->return_type = type_tok.kind == TokenKind::KwVoid ? Type::VOID : Type::INT;
+        auto* fn = new FuncDef; //何码风
+        fn->return_type = (type_tok.kind == TokenKind::KwVoid ? Type::VOID : Type::INT);
         fn->loc = type_tok.loc;
 
+        //func name
         if (at(TokenKind::Ident)) {
             const Token& name = advance();
             fn->name = name.lexeme;
@@ -139,15 +140,14 @@ class Parser {
             error("Lack of function name");
         }
 
-        expect(TokenKind::LParen, "Lack of '('");
+        expect(TokenKind::LParen, "Lack of '('"); 
         if (!at(TokenKind::RParen)) parse_params(fn->params);
         expect(TokenKind::RParen, "Lack of ')'");
         fn->body = parse_block();
         return fn;
     }
 
-    /*  解析形参表并把每个形参追加到 params. 形参一律是 int 加名字, 逗号分隔.
-        调用方保证左括号已消费; 本函数停在 ')' 之前, 不消费它. */
+    /*  解析形参表并把每个形参追加到 params. 形参一律是 int 加名字, 逗号分隔.*/
     void parse_params(vector<Param>& params) {
         while (!at(TokenKind::RParen) && !at(TokenKind::LBrace) && !at(TokenKind::Eof)) {
             if (!at(TokenKind::KwInt)) {
@@ -335,7 +335,11 @@ class Parser {
         if (!has_lparen) {
             if (at(TokenKind::LBrace)) {
                 stmt->body = parse_block();
-            } else {
+            } 
+            //while (i>1 i++;
+            //               ^
+            //              pos
+            else { 
                 sync();
                 stmt->body = new_stmt(StmtKind::EMPTY, cur().loc);
             }
