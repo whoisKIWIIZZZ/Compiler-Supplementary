@@ -141,7 +141,7 @@ int char_length(string_view s, int p) {
 }
 
 /*  非法字符在报错里的写法: 反斜杠写两次, 单引号改用双引号括起, 其余原样夹一对单引号. */
-string quoted_char(const string& ch) {
+string printchar(const string& ch) {
     if (ch == "'") return "\"'\"";
     if (ch == "\\") return "'\\\\'";
     return "'" + ch + "'";
@@ -172,11 +172,11 @@ scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) 
         tok.lexeme = scanNum(source, p, c);
         tok.kind = TokenKind::IntConst;
         tok.value = value(tok.lexeme);
-        if (tok.value > 2147483648LL) diags.error(sl, "integer out of range: " + tok.lexeme);
         return {tok, p, l, c};
     }
 
     // 运算符与界符: 跑 DFA, 记住最后一次接受的状态, 供最长匹配回退.
+    // 只有这里需要advance.
     int st = 0;
     bool acc = false;
     int ast = 0, ap = 0, al = 0, ac = 0;
@@ -201,7 +201,7 @@ scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) 
     }
     // 非法字符: 报错后整字符消费掉, 否则外层会卡在原地反复报同一个字符.
     int len = char_length(source, start);
-    diags.error(sl, "illegal character " + quoted_char(string(source.substr(start, len))));
+    diags.error(sl, "illegal character " + printchar(string(source.substr(start, len))));
     p = start;
     l = sl.line;
     c = sl.column;
