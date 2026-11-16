@@ -19,7 +19,7 @@
 using namespace std;
 enum class Mode { None, Token, Ast, Ir, Asm };
 
-/*  打印用法到 stderr, 返回退出码 2, 供参数错误时直接返回. */
+
 int usage() {
     cerr << "usage: compiler (-token | -ast | -ir | -asm) [-opt] < input.c\n";
     return 2;
@@ -42,7 +42,8 @@ int usage() {
       · 未实现的功能抛 NotImplemented, 由 main 捕获后转成 4. */
 int run(int argc, char** argv) {
     Mode mode = Mode::None;
-    [[maybe_unused]] bool optimize = false;
+    bool optimize = false;
+    Diagnostics diags;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-token") == 0) mode = Mode::Token;
@@ -53,18 +54,16 @@ int run(int argc, char** argv) {
         else return usage();
     }
     if (mode == Mode::None) return usage();
-
     ios::sync_with_stdio(false);
 
-    const string source((istreambuf_iterator<char>(cin)), istreambuf_iterator<char>());
+    
+    const string source((istreambuf_iterator<char>(cin)), istreambuf_iterator<char>());//把 cin 里 source 字符串全部读入.会比利用while的代码方便,而且自带EOF.
 
-    Diagnostics diags;
 
-    // pt1->fy: 以下是第一部分的调用, 到 -token 分支为止.
-    const vector<Token> tokens = tokenize(source, diags);
+    
+    const vector<Token> tokens = tokenize(source, diags);// pt1
     if (mode == Mode::Token) {
-        // 词法错误按 -ast 的 reject 格式写到 stdout, 后面空一行再列合法 Token;
-        // 给人看的 error 行仍然只写 stderr, 退出码保持 0, 与评测脚本的期望一致.
+        // 词法错误按 -ast 的 reject 格式写到 stdout, 后面空一行再列合法 Token
         if (diags.has_errors()) {
             diags.print_reject(cout);
             cout << '\n';
@@ -74,7 +73,7 @@ int run(int argc, char** argv) {
             cout << format_token(i, tokens[i]) << '\n';
         }
         diags.print_human(cerr);
-        return 0;
+        return 0;// return value 以希冀测试点为准
     }
 
     // pt2 & 2.5: 以下是第二部分与 2.5 的调用.
@@ -89,11 +88,11 @@ int run(int argc, char** argv) {
         cout << "accept\n";
         return 0; // return value 以希冀测试点为准
     }
-    cerr << "requested output mode is not implemented\n";
+    cerr << "requested output mode is not implemented\n"; //of course, should not run this line QwQ
     return 4;
 }
 
-/*  进程入口: 把 NotImplemented 转成退出码 4, 其余退出码由 run() 决定. */
+
 int main(int argc, char** argv) {
     try {
         return run(argc, argv);

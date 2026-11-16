@@ -30,7 +30,7 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
         } else if (ch == '/' && p + 1 < n && s[p + 1] == '*') {
             SourceLoc st = {l, c};          // 块注释: 先记下起始坐标, 未闭合时报错要用
             p += 2;
-            c += 2;          // 跳过开头的两个字符
+            c += 2;          // "/*"
             while (p < n && !(p + 1 < n && s[p] == '*' && s[p + 1] == '/')) {
                 if (s[p] == '\n') {
                     l++;
@@ -43,7 +43,7 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
                 return;
             }
             p += 2;
-            c += 2;          // 跳过结尾的两个字符
+            c += 2;          // "*/"
         } else {
             return;
         }
