@@ -52,8 +52,8 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
 
 string scanIdentifier(string_view s, int& p, int& c) {
     int st = p;
-    while (p < (int)s.length() && (std::isalpha(static_cast<unsigned char>(s[p])) || s[p] == '_' ||
-                                   std::isdigit(static_cast<unsigned char>(s[p])))) {
+    while (p < (int)s.length() && (std::isalpha((unsigned)(s[p])) || s[p] == '_' ||
+                                   std::isdigit((unsigned)(s[p])))) {
         p++;
         c++;
     }
@@ -62,7 +62,7 @@ string scanIdentifier(string_view s, int& p, int& c) {
 
 string scanNum(string_view s, int& p, int& c) {
     int st = p;
-    while (p < (int)s.length() && std::isdigit(static_cast<unsigned char>(s[p]))) {
+    while (p < (int)s.length() && std::isdigit((unsigned)(s[p]))) {
         p++;
         c++;
     }
@@ -126,7 +126,7 @@ int dfa_step(int st, char ch) {
 /*  p 处一个完整字符的字节数. 首字节是合法的 UTF-8 前缀且后续字节齐全时返回序列长度,
     否则返回 1, 让错误恢复只消费一个字节. */
 int char_length(string_view s, int p) {
-    unsigned char lead = static_cast<unsigned char>(s[p]);
+    unsigned char lead = (unsigned)(s[p]);
     int len = 0;
     if (lead < 0x80) return 1;
     if ((lead & 0xE0) == 0xC0) len = 2;
@@ -135,7 +135,7 @@ int char_length(string_view s, int p) {
     else return 1;
     if (p + len > (int)s.length()) return 1;
     for (int i = 1; i < len; ++i) {
-        if ((static_cast<unsigned char>(s[p + i]) & 0xC0) != 0x80) return 1;
+        if (((unsigned)(s[p + i]) & 0xC0) != 0x80) return 1;
     }
     return len;
 }
@@ -162,13 +162,13 @@ scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) 
 
     // 标识符: 首字符是字母或下划线, 后面可以跟数字.
     char ch = source[p];
-    if (std::isalpha(static_cast<unsigned char>(ch)) || ch == '_') {
+    if (std::isalpha((unsigned)(ch)) || ch == '_') {
         tok.lexeme = scanIdentifier(source, p, c);
         tok.kind = keyword(tok.lexeme);
         return {tok, p, l, c};
     }
 
-    if (std::isdigit(static_cast<unsigned char>(ch))) {
+    if (std::isdigit((unsigned)(ch))) {
         tok.lexeme = scanNum(source, p, c);
         tok.kind = TokenKind::IntConst;
         tok.value = value(tok.lexeme);
