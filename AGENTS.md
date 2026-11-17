@@ -93,16 +93,16 @@ EOF
 - 每个输入源文件（`*.c`）配对存放对应的期望输出基准文件（如 `*.token`、`*.check-ast`、`*.out`），作为自动化比对的断言依据。
 - 批量性能测试与压力测试数据不纳入版本控制，仅保存在本地并通过 `.gitignore` 规则忽略。暂时没有。
 
-测试脚本为 `tests/test.py`，使用 `python tests/test.py` 执行，标准输出中只有测试通过/未通过，详细信息存储在日志文件 `tests/*.log` 中。可选的参数有：
+测试脚本为 `scripts/test.py`，使用 `python3 scripts/test.py` 执行，标准输出中只有测试通过/未通过，详细信息存储在日志文件 `tests/*.log` 中。可选的参数有：
 
 ```sh
-python3 tests/test.py                  # 依次跑三类
-python3 tests/test.py -token           # 只跑词法
-python3 tests/test.py -ast             # 只跑语法与选做语义
-python3 tests/test.py -asm             # 功能 + 性能，性能默认加 -opt
-python3 tests/test.py -asm --no-opt    # 性能用例也不加 -opt
-python3 tests/test.py -asm tests/codegen/functional/f01_minimal.c
-python3 tests/test.py -token -v --keep # 保留汇编与可执行文件
+python3 scripts/test.py                  # 依次跑三类
+python3 scripts/test.py -token           # 只跑词法
+python3 scripts/test.py -ast             # 只跑语法与选做语义
+python3 scripts/test.py -asm             # 功能 + 性能，性能默认加 -opt
+python3 scripts/test.py -asm --no-opt    # 性能用例也不加 -opt
+python3 scripts/test.py -asm tests/codegen/functional/f01_minimal.c
+python3 scripts/test.py -token -v --keep # 保留汇编与可执行文件
 
 ```
 

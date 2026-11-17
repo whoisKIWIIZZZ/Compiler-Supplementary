@@ -1,14 +1,21 @@
+# 项目构建中间产物
 build/
 cmake-build-*/
 *.o
+
+# 调试用
 test.c
 
 # 静态库
 # third_party/toyc/libtoyc.a
 
-# tests/test.py 生成的测试日志
+# 测试日志
 tests/lexical.log
 tests/syntax.log
 tests/codegen.log
-tests/__pycache__
+
+# pycache
+scripts/__pycache__
+
+# 玉手镯……
 ai-slop/
