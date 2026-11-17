@@ -1,6 +1,6 @@
 /*  词法分析: 把源码切成 Token 序列. 第一部分, 负责人: 前端 (A).
 
-    对外只需要 tokenize_source_text. 其余函数是把扫一个 Token 的过程逐层拆开,
+    对外只需要 tokenize. 其余函数是把扫一个 Token 的过程逐层拆开,
     便于每一步单独读. Token 的种类与输出格式见 token.h; 报错统一写进 Diagnostics. */
 #pragma once
 
@@ -22,7 +22,7 @@ struct ScanResult {
 /*  前进一个字符, 顺带维护行列号.
     s[p] 是换行时行号加 1、列号归 1, 否则列号加 1.
     调用方保证 p 落在 s 范围内. */
-inline void advance_source_position(string_view s, int& p, int& l, int& c);
+inline void advance(string_view s, int& p, int& l, int& c);
 
 /*  跳过空白与注释
 
@@ -39,25 +39,25 @@ inline void advance_source_position(string_view s, int& p, int& l, int& c);
           位置取注释起点.
       · 其他字符: 返回, 它就是下一个 Token 的首字符.
     输出: 无返回值. 出口时 p, l, c 指向下一个 Token 的首字符, 或文件末尾. */
-void skip_whitespace_comments(string_view s, int& p, int& l, int& c, Diagnostics& diags);
+void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags);
 
 /*  扫一个标识符或关键字, 从 p 起吃掉 [A-Za-z0-9_] 的最长前缀.
     p 与 c 就地前进, 返回吃到的源文本; 首字符是字母或下划线由调用方保证. */
-string scan_identifier_lexeme(string_view s, int& p, int& c);
+string scanid(string_view s, int& p, int& c);
 
 /*  扫一串十进制数字, 从 p 起吃掉 [0-9] 的最长前缀.
     p 与 c 就地前进, 返回吃到的源文本; 首字符是数字由调用方保证. */
-string scan_integer_literal(string_view s, int& p, int& c);
+string scanint(string_view s, int& p, int& c);
 
 /*  把一串十进制数字转成数值.
     累加过程一旦超过 2147483648 就立即返回, 不再往下算, 防止 long long 溢出.
     上界取 2147483648 而不是 2147483647, 让 -2147483648 也能原样返回,
     越界由调用方判断. */
-long long parse_integer_value(const string& x);
+long long parseint(const string& x);
 
 /*  查关键字表, 返回对应的关键字种类.
-    x 是已经扫出的标识符文本; 不是关键字时返回 TokenKind::Ident. */
-TokenKind classify_keyword_token(const string& x);
+    x 是已经扫出的标识符文本; 不是关键字时返回 TokKind::Ident. */
+TokKind parseid(const string& x);
 
 /*  运算符和界符的 DFA. 状态 0 是起点, -1 是死状态.
     dfa_accepting_kinds[状态] 是这个状态接受的 Token, Error 表示不是接受状态.
@@ -67,13 +67,13 @@ TokenKind classify_keyword_token(const string& x);
      10 <  11 <= 12 >  13 >=
      14 &(不接受)  15 &&  16 |(不接受)  17 ||
      18 (  19 )  20 {  21 }  22 ;  23 , */
-inline constexpr TokenKind dfa_accepting_kinds[24] = {
-    TokenKind::Error,  TokenKind::Plus,    TokenKind::Minus,     TokenKind::Star,
-    TokenKind::Slash,  TokenKind::Percent, TokenKind::Assign,    TokenKind::Eq,
-    TokenKind::Not,    TokenKind::Ne,      TokenKind::Lt,        TokenKind::Le,
-    TokenKind::Gt,     TokenKind::Ge,      TokenKind::Error,     TokenKind::AndAnd,
-    TokenKind::Error,  TokenKind::OrOr,    TokenKind::LParen,    TokenKind::RParen,
-    TokenKind::LBrace, TokenKind::RBrace,  TokenKind::Semicolon, TokenKind::Comma,
+inline constexpr TokKind dfa_accepting_kinds[24] = {
+    TokKind::Error,  TokKind::Plus,    TokKind::Minus,     TokKind::Star,
+    TokKind::Slash,  TokKind::Percent, TokKind::Assign,    TokKind::Eq,
+    TokKind::Not,    TokKind::Ne,      TokKind::Lt,        TokKind::Le,
+    TokKind::Gt,     TokKind::Ge,      TokKind::Error,     TokKind::AndAnd,
+    TokKind::Error,  TokKind::OrOr,    TokKind::LParen,    TokKind::RParen,
+    TokKind::LBrace, TokKind::RBrace,  TokKind::Semicolon, TokKind::Comma,
 };
 
 /*  DFA 的一步转移, 状态编号与接受状态见上面的 dfa_accepting_kinds.
@@ -87,7 +87,7 @@ int step_dfa_transition(int st, char ch);
       · p, l, c: 本次扫描的起点, 分别是从 0 开始的字符下标与从 1 开始的行列号.
       · diags: 报错容器.
     过程:
-      · 调 skip_whitespace_comments 跳过空白与注释, 把 p, l, c 推进到 Token 的首字符.
+      · 调 skipsth 跳过空白与注释, 把 p, l, c 推进到 Token 的首字符.
       · 若 p 已到 s 末尾, 输出 Eof 并结束.
       · 若首字符属于 [A-Za-z_], 取最长前缀 [A-Za-z0-9_]*, 再查关键字表定种类.
       · 若首字符属于 [0-9], 取最长前缀 [0-9]*, 转成数值.
@@ -102,8 +102,8 @@ int step_dfa_transition(int st, char ch);
       · p, l, c: 下一个 Token 的起点, 调用方写回后继续扫描. */
 ScanResult scan_next_token(string_view source, int p, int l, int c, Diagnostics& diags);
 
-/*  Error 是词法报错的占位, 不是真正的 Token, 不进 tokenize_source_text() 的结果. */
-bool is_valid_token(TokenKind k);
+/*  Error 是词法报错的占位, 不是真正的 Token, 不进 tokenize() 的结果. */
+bool is_valid_token(TokKind k);
 
 /*  把源文本切成 Token 序列
 
@@ -117,4 +117,4 @@ bool is_valid_token(TokenKind k);
         · 只有种类合法的 Token 才追加进结果, Error 只留下报错.
       · 补一个 Eof 收尾, 让 parser 不必判断是否越界.
     输出: Token 序列, 最后一个元素是 Eof. 词法错误不产生 Token, 只记报错. */
-vector<Token> tokenize_source_text(string_view source, Diagnostics& diags);
+vector<Token> tokenize(string_view source, Diagnostics& diags);

@@ -36,7 +36,7 @@ using namespace std;
 
 /* 表达式节点的种类. loc 取哪个 Token 见每个取值后面的注释,
    字段用法见 struct Expression. */
-enum class ExpressionKind {
+enum class ExpKind {
     NUMBER,    // 整数常量. loc 取常量 Token
     VARIABLE,  // 变量引用. loc 取名字 Token
     UNARY,     // 一元运算 op lhs. loc 取运算符 Token
@@ -44,7 +44,7 @@ enum class ExpressionKind {
     CALL,      // 函数调用 name(args). loc 取函数名 Token
 };
 
-enum class UnaryOperator {
+enum class UnaryOp {
     PLUS,   // +x, 结果等于 x
     MINUS,  // -x, 结果等于 0 - x
     NOT,    // !x, x 为 0 得 1, 否则得 0
@@ -54,7 +54,7 @@ enum class UnaryOperator {
 // 下面这个 enum 故意让多个值挤在一行. clang-format 没有"每行放几个"的选项,
 // 只能整体跳过. 注意标记行后面不能跟任何文字, 跟了就不生效.
 // clang-format off
-enum class BinaryOperator
+enum class BinaryOp
 {
     ADD, SUB, MUL, DIV, MOD,  // 算术: + - * / %, DIV 与 MOD 除数为 0 时报错
     LT, GT, LE, GE, EQ, NE,   // 关系: < > <= >= == !=, 结果为 0 或 1
@@ -64,13 +64,13 @@ enum class BinaryOperator
 
 /* 表达式节点. kind 决定下面哪些字段有效. */
 struct Expression {
-    ExpressionKind kind = ExpressionKind::NUMBER;
-    SourceLocation loc;  // 报错位置
+    ExpKind kind = ExpKind::NUMBER;
+    SourceLoc loc;  // 报错位置
 
     long long value = 0;               // NUMBER: 常量的值, 存正数, 负号由一元 MINUS 表示
     string name;                       // VARIABLE: 变量名; CALL: 被调函数名
-    UnaryOperator unary_op = UnaryOperator::PLUS;     // UNARY
-    BinaryOperator binary_op = BinaryOperator::ADD;   // BINARY
+    UnaryOp unary_op = UnaryOp::PLUS;     // UNARY
+    BinaryOp binary_op = BinaryOp::ADD;   // BINARY
     Expression* lhs = nullptr;   // UNARY: 操作数; BINARY: 左操作数
     Expression* rhs = nullptr;  // BINARY: 右操作数
     vector<Expression*> args;        // CALL: 实参, 源码顺序, IR 生成时从左到右求值
@@ -96,11 +96,11 @@ enum class StatementKind {
 /* 语句节点. kind 决定下面哪些字段有效. */
 struct Statement {
     StatementKind kind = StatementKind::EMPTY;
-    SourceLocation loc;  // 报错位置
+    SourceLoc loc;  // 报错位置
 
     // BLOCK: 块内语句, 源码顺序. 进入 BLOCK 开一个新作用域, 函数体最外层除外.
     vector<Statement*> stmts;
-    SourceLocation rbrace_loc;  // BLOCK: '}' 的位置, "int 函数缺少返回" 报这一行
+    SourceLoc rbrace_loc;  // BLOCK: '}' 的位置, "int 函数缺少返回" 报这一行
 
     string name;              // ASSIGN: 被赋值的变量; DECL: 声明的变量
     bool is_const = false;    // DECL: 是否 const int
@@ -122,13 +122,13 @@ enum class Type {
 
 struct Parameter {
     string name;
-    SourceLocation loc;  // 形参名的位置
+    SourceLoc loc;  // 形参名的位置
 };
 
 struct Func {
     Type return_type = Type::INT;
     string name;
-    SourceLocation loc;      // 函数名 Token
+    SourceLoc loc;      // 函数名 Token
     vector<Parameter> params; // 形参, 都是 int
     // 函数体, kind 一定是 BLOCK. 形参与函数体最外层语句共用同一个作用域,
     // 所以 `int f(int a) { int a = 1; }` 是重复声明.
@@ -137,13 +137,13 @@ struct Func {
 
 struct Unit {
     vector<Func*> funcs;  // 源码顺序, 至少一个
-    SourceLocation end_loc;            // 文件末尾 Eof Token 的位置, "缺少 main" 报这一行
+    SourceLoc end_loc;            // 文件末尾 Eof Token 的位置, "缺少 main" 报这一行
 };
 
 /* 创建一个 kind 与 loc 已填好、其余字段为默认值的表达式节点. */
-Expression* create_expression_node(ExpressionKind kind, SourceLocation loc);
+Expression* create_expression_node(ExpKind kind, SourceLoc loc);
 /* 创建一个 kind 与 loc 已填好、其余字段为默认值的语句节点. */
-Statement* create_statement_node(StatementKind kind, SourceLocation loc);
+Statement* create_statement_node(StatementKind kind, SourceLoc loc);
 
 /*  调试用: 把整棵 AST 缩进打印出来, 每个节点一行. 不是评测输出, 写到哪里由调用方决定.
 

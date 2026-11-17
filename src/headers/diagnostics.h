@@ -9,21 +9,21 @@
 #include <vector>
 
 /* 记录单点坐标, line 与 column 都从 1 开始. */
-struct SourceLocation {
+struct SourceLoc {
     int line = 1;
     int column = 1;
 };
 
 /* 表示单条报错记录的结构体. */
 struct Diagnostic {
-    SourceLocation loc;
+    SourceLoc loc;
     std::string message;
 };
 
 /* 报错的收集容器. 前端各阶段调 report_error 记报错, 最后由 main.cpp 按模式打印. */
 class Diagnostics {
   public:
-    void report_error(SourceLocation loc, std::string message) {
+    void report_error(SourceLoc loc, std::string message) {
         diags_.push_back({loc, std::move(message)});
     }
 

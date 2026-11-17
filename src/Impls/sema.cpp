@@ -7,7 +7,7 @@
 using namespace std;
 enum class ValueType { INT, VOID, ERROR };
 
-struct ExpressionInfo {
+struct ExpInfo {
     ValueType type = ValueType::INT;
     optional<int> constant;
 };
@@ -17,7 +17,7 @@ struct Symbol {
     bool constant = false;
     Type type = Type::INT;
     size_t parameter_count = 0;
-    SourceLocation loc;
+    SourceLoc loc;
     optional<int> value;
 };
 
@@ -36,18 +36,18 @@ class SemaChecker {
     Type return_type_ = Type::VOID;
     int loop_depth_ = 0;
 
-    void error(SourceLocation loc, const string& message);
+    void error(SourceLoc loc, const string& message);
     Symbol* lookup(const string& name);
     bool declare(const string& name, const Symbol& symbol);
-    ExpressionInfo check_expression(Expression* node);
-    ExpressionInfo require_integer_type(Expression* node);
+    ExpInfo check_expression(Expression* node);
+    ExpInfo require_integer_type(Expression* node);
     int check_statement(Statement* node);
     int check_statement_block(Statement* node, bool enter_scope);
 };
 
 SemaChecker::SemaChecker(Diagnostics& diagnostics) : diagnostics_(diagnostics) {}
 
-void SemaChecker::error(SourceLocation loc, const string& message) {
+void SemaChecker::error(SourceLoc loc, const string& message) {
     // 同一行只记一条报错, 避免后续连锁错误刷屏.
     if (reported_lines_.insert(loc.line).second) {
         diagnostics_.report_error(loc, message);
@@ -75,18 +75,17 @@ bool SemaChecker::declare(const string& name, const Symbol& symbol) {
     return true;
 }
 
-/* 按源码顺序登记函数, 当前签名先于函数体入表, 因而允许自身递归. */
+/* check functions. We check [type] [func_name] ([params]), then go into the block.
+  exits区分不同的返回方式.
+*/
 void SemaChecker::check_unit(Unit* unit) {
     scopes_.emplace_back();
-    declare("getint",
-            {true, false, Type::INT, 0, {}, {}});//[func,const,type,params,loc,params-val]
-    declare("putint",
-            {true, false, Type::VOID, 1, {}, {}});//这里getint和putint是必要的,因为libctoy.a
+    declare("getint",{true, false, Type::INT, 0, {}, {}});//[func,const,type,params,loc,params-val]
+    declare("putint",{true, false, Type::VOID, 1, {}, {}});//这里getint和putint是必要的,因为libctoy.a
 
     bool has_main = false;
     for (Func* function : unit->funcs) {
-        declare(function->name,
-                {true, false, function->return_type, function->params.size(), function->loc, {}});
+        declare(function->name,{true, false, function->return_type, function->params.size(), function->loc, {}});
 
         if (function->name == "main") {
             has_main = true;
@@ -96,8 +95,8 @@ void SemaChecker::check_unit(Unit* unit) {
         }
 
         scopes_.emplace_back();
-        for (const Parameter& parameter : function->params) {
-            declare(parameter.name, {false, false, Type::INT, 0, parameter.loc, {}});
+        for (const Parameter& p : function->params) {
+            declare(p.name, {false, false, Type::INT, 0, p.loc, {}});
         }
 
         return_type_ = function->return_type;
@@ -114,10 +113,10 @@ void SemaChecker::check_unit(Unit* unit) {
     }
 }
 
-ExpressionInfo SemaChecker::require_integer_type(Expression* node) {
-    ExpressionInfo result = check_expression(node);
+ExpInfo SemaChecker::require_integer_type(Expression* node) {
+    ExpInfo result = check_expression(node);
 
-    if (result.type == ValueType::VOID) {
+    if (result.type == ValueType::VOID) {//在CALL的时候有概率被触发,解决这个问题
         error(node->loc, "void expression used as a value");
         result.type = ValueType::ERROR;
     }
@@ -133,33 +132,34 @@ ExpressionInfo SemaChecker::require_integer_type(Expression* node) {
       · 遍历全部实参和操作数, 独立错误仍继续收集.
       · 仅传播可证明且在 int 范围内的常量, 宿主计算使用 64 位整数.
     输出: 类型和可选常量值; 错误时返回 ERROR. */
-ExpressionInfo SemaChecker::check_expression(Expression* node) {
+ExpInfo SemaChecker::check_expression(Expression* node) {
     if (!node) {
         return {ValueType::ERROR, {}};
     }
 
-    if (node->kind == ExpressionKind::NUMBER) {
+    if (node->kind == ExpKind::NUMBER) {
         return {ValueType::INT, node->value};
     }
 
-    if (node->kind == ExpressionKind::VARIABLE || node->kind == ExpressionKind::CALL) {
+    if (node->kind == ExpKind::VARIABLE || node->kind == ExpKind::CALL) {
         Symbol* symbol = lookup(node->name);
-        bool valid = symbol && symbol->function == (node->kind == ExpressionKind::CALL);
+        bool valid = symbol && symbol->function == (node->kind == ExpKind::CALL);
 
         if (!valid) {
             error(node->loc, "undeclared name or wrong symbol kind: " + node->name);
         }
 
-        if (node->kind == ExpressionKind::VARIABLE) {
+        if (node->kind == ExpKind::VARIABLE) {
             if (valid) {
                 return {ValueType::INT, symbol->value};
             }
             return {ValueType::ERROR, {}};
         }
 
+        //function call,处理call的参数
         bool arguments_valid = true;
         for (Expression* argument : node->args) {
-            ExpressionInfo info = check_expression(argument);
+            ExpInfo info = check_expression(argument);
             if (info.type == ValueType::VOID) {
                 error(node->loc, "argument must have type int");
             }
@@ -184,35 +184,36 @@ ExpressionInfo SemaChecker::check_expression(Expression* node) {
         return {ValueType::VOID, {}};
     }
 
-    ExpressionInfo left = require_integer_type(node->lhs);
-    if (node->kind == ExpressionKind::UNARY) {
+    //binary or unary
+    ExpInfo left = require_integer_type(node->lhs);
+    if (node->kind == ExpKind::UNARY) {
         if (left.constant) {
-            if (node->unary_op == UnaryOperator::MINUS) {
+            if (node->unary_op == UnaryOp::MINUS) {
                 *left.constant = -*left.constant;
             }
-            if (node->unary_op == UnaryOperator::NOT) {
+            if (node->unary_op == UnaryOp::NOT) {
                 *left.constant = !*left.constant;
             }
         }
-        if (left.constant && (*left.constant < INT32_MIN || *left.constant > INT32_MAX)) {
-            left.constant.reset();
-        }
+        // if (left.constant && (*left.constant < INT32_MIN || *left.constant > INT32_MAX)) {
+        //     left.constant.reset();
+        // }
         return left;
     }
 
-    ExpressionInfo right = require_integer_type(node->rhs);
+    ExpInfo right = require_integer_type(node->rhs);
     if (left.type == ValueType::ERROR || right.type == ValueType::ERROR) {
         return {ValueType::ERROR, {}};
     }
-    if ((node->binary_op == BinaryOperator::DIV || node->binary_op == BinaryOperator::MOD) &&
+    if ((node->binary_op == BinaryOp::DIV || node->binary_op == BinaryOp::MOD) &&
         right.constant && *right.constant == 0) {
         error(node->loc, "constant division or remainder by zero");
         return {ValueType::ERROR, {}};
     }
-    if (left.constant && node->binary_op == BinaryOperator::AND && !*left.constant) {
+    if (left.constant && node->binary_op == BinaryOp::AND && !*left.constant) {
         return {ValueType::INT, 0};
     }
-    if (left.constant && node->binary_op == BinaryOperator::OR && *left.constant) {
+    if (left.constant && node->binary_op == BinaryOp::OR && *left.constant) {
         return {ValueType::INT, 1};
     }
     if (!left.constant || !right.constant) {
@@ -223,32 +224,30 @@ ExpressionInfo SemaChecker::check_expression(Expression* node) {
     int rhs = *right.constant;
     int value = 0;
     switch (node->binary_op) {
-        case BinaryOperator::ADD: value = lhs + rhs; break;
-        case BinaryOperator::SUB: value = lhs - rhs; break;
-        case BinaryOperator::MUL: value = lhs * rhs; break;
-        case BinaryOperator::DIV: value = lhs / rhs; break;
-        case BinaryOperator::MOD: value = lhs % rhs; break;
-        case BinaryOperator::LT: value = lhs < rhs; break;
-        case BinaryOperator::GT: value = lhs > rhs; break;
-        case BinaryOperator::LE: value = lhs <= rhs; break;
-        case BinaryOperator::GE: value = lhs >= rhs; break;
-        case BinaryOperator::EQ: value = lhs == rhs; break;
-        case BinaryOperator::NE: value = lhs != rhs; break;
-        case BinaryOperator::AND: value = lhs && rhs; break;
-        case BinaryOperator::OR: value = lhs || rhs; break;
+        case BinaryOp::ADD: value = lhs + rhs; break;
+        case BinaryOp::SUB: value = lhs - rhs; break;
+        case BinaryOp::MUL: value = lhs * rhs; break;
+        case BinaryOp::DIV: value = lhs / rhs; break;
+        case BinaryOp::MOD: value = lhs % rhs; break;
+        case BinaryOp::LT: value = lhs < rhs; break;
+        case BinaryOp::GT: value = lhs > rhs; break;
+        case BinaryOp::LE: value = lhs <= rhs; break;
+        case BinaryOp::GE: value = lhs >= rhs; break;
+        case BinaryOp::EQ: value = lhs == rhs; break;
+        case BinaryOp::NE: value = lhs != rhs; break;
+        case BinaryOp::AND: value = lhs && rhs; break;
+        case BinaryOp::OR: value = lhs || rhs; break;
     }
-    if (value < INT32_MIN || value > INT32_MAX) {
-        return {};
-    }
+    // if (value < INT32_MIN || value > INT32_MAX) {
+    //     return {};
+    // }
     return {ValueType::INT, value};
 }
 
 /* enter_scope 仅在 block 内还有 {} 包裹的语句时为真, 目的是多开一个独立的作用域.
    例如 int f(int x) { { int x = 1; return x; } }. */
 int SemaChecker::check_statement_block(Statement* node, bool enter_scope) {
-    if (enter_scope) {
-        scopes_.emplace_back();
-    }
+    if (enter_scope) {scopes_.emplace_back(); }
 
     int exits = NEXT;
     for (Statement* child : node->stmts) {
@@ -258,9 +257,7 @@ int SemaChecker::check_statement_block(Statement* node, bool enter_scope) {
         }
     }
 
-    if (enter_scope) {
-        scopes_.pop_back();
-    }
+    if (enter_scope) {scopes_.pop_back();}
 
     return exits;
 }
@@ -275,7 +272,7 @@ int SemaChecker::check_statement_block(Statement* node, bool enter_scope) {
     输出: NEXT、RETURN、BREAK、CONTINUE 的出口集合. */
 int SemaChecker::check_statement(Statement* node) {
     switch (node->kind) {
-        case StatementKind::BLOCK: return check_statement_block(node, true);
+        case StatementKind::BLOCK: return check_statement_block(node, true);//回去,这就是int f(int x) { { int x = 1; return x; } }
         case StatementKind::EMPTY: return NEXT;
         case StatementKind::EXPR: {
             check_expression(node->expr);
@@ -291,8 +288,8 @@ int SemaChecker::check_statement(Statement* node) {
             }
 
             if (node->expr) {
-                // 递归检查初值表达式, 让 int x = 1 + 2; 这类写法也能折叠出常量.
-                ExpressionInfo info = require_integer_type(node->expr);
+                // 递归检查, int x = 1 + 2; 就处理1+2.
+                ExpInfo info = require_integer_type(node->expr);
                 if (inserted && node->is_const && info.type == ValueType::INT) {
                     scopes_.back().at(node->name).value = info.constant;
                 }
@@ -322,7 +319,7 @@ int SemaChecker::check_statement(Statement* node) {
             } else if (!node->expr) {
                 error(node->loc, "int function must return a value");
             } else {
-                ExpressionInfo info = check_expression(node->expr);
+                ExpInfo info = check_expression(node->expr);
                 if (info.type == ValueType::VOID) {
                     error(node->loc, "return type mismatch");
                 }
@@ -341,7 +338,7 @@ int SemaChecker::check_statement(Statement* node) {
             return CONTINUE;
         }
         case StatementKind::IF: {
-            ExpressionInfo condition = require_integer_type(node->cond);
+            ExpInfo condition = require_integer_type(node->cond);
             int then_exits = check_statement(node->then_stmt);
 
             int else_exits = NEXT;
@@ -359,7 +356,7 @@ int SemaChecker::check_statement(Statement* node) {
             return then_exits | else_exits;
         }
         case StatementKind::WHILE: {
-            ExpressionInfo condition = require_integer_type(node->cond);
+            ExpInfo condition = require_integer_type(node->cond);
 
             ++loop_depth_;
             int body_exits = check_statement(node->body);

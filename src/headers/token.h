@@ -14,7 +14,7 @@
 
 /* 词法单元的种类. 每个关键字、运算符、界符各占一个取值, 不按类别归并. */
 // clang-format off
-enum class TokenKind {
+enum class TokKind {
     // 标识符 / 常量
     Ident,
     IntConst,
@@ -27,58 +27,58 @@ enum class TokenKind {
     AndAnd, OrOr, Not,                          // && || !
     // 界符
     LParen, RParen, LBrace, RBrace, Semicolon, Comma,
-    // 输入结束. tokenize_source_text() 的结果总以一个 Eof 结尾, 但 -token 不输出它.
+    // 输入结束. tokenize() 的结果总以一个 Eof 结尾, 但 -token 不输出它.
     Eof,
-    // 词法错误 (非法字符), 只在 lexer 内部用, 不会出现在 tokenize_source_text() 的结果里.
+    // 词法错误 (非法字符), 只在 lexer 内部用, 不会出现在 tokenize() 的结果里.
     Error,
 };
 // clang-format on
 
 /* 一个词法单元. kind 决定其余字段是否有意义, 见各字段注释. */
 struct Token {
-    TokenKind kind = TokenKind::Eof;
+    TokKind kind = TokKind::Eof;
     std::string lexeme;       // 源文本原样, 如 "main" "<=" "123"
-    SourceLocation loc;  // 第一个字符的位置
+    SourceLoc loc;  // 第一个字符的位置
     std::int64_t value = 0;   // 仅 IntConst 有意义; 是否越界由词法阶段检查
 };
 
-/* 取 TokenKind 在 -token 输出"类型"一栏的文字. */
-inline std::string_view token_spelling(TokenKind k) {
+/* 取 TokKind 在 -token 输出"类型"一栏的文字. */
+inline std::string_view token_spelling(TokKind k) {
     switch (k) {
-        case TokenKind::Ident: return "Ident";
-        case TokenKind::IntConst: return "IntConst";
-        case TokenKind::KwInt: return "'int'";
-        case TokenKind::KwVoid: return "'void'";
-        case TokenKind::KwConst: return "'const'";
-        case TokenKind::KwIf: return "'if'";
-        case TokenKind::KwElse: return "'else'";
-        case TokenKind::KwWhile: return "'while'";
-        case TokenKind::KwBreak: return "'break'";
-        case TokenKind::KwContinue: return "'continue'";
-        case TokenKind::KwReturn: return "'return'";
-        case TokenKind::Plus: return "'+'";
-        case TokenKind::Minus: return "'-'";
-        case TokenKind::Star: return "'*'";
-        case TokenKind::Slash: return "'/'";
-        case TokenKind::Percent: return "'%'";
-        case TokenKind::Assign: return "'='";
-        case TokenKind::Eq: return "'=='";
-        case TokenKind::Ne: return "'!='";
-        case TokenKind::Lt: return "'<'";
-        case TokenKind::Gt: return "'>'";
-        case TokenKind::Le: return "'<='";
-        case TokenKind::Ge: return "'>='";
-        case TokenKind::AndAnd: return "'&&'";
-        case TokenKind::OrOr: return "'||'";
-        case TokenKind::Not: return "'!'";
-        case TokenKind::LParen: return "'('";
-        case TokenKind::RParen: return "')'";
-        case TokenKind::LBrace: return "'{'";
-        case TokenKind::RBrace: return "'}'";
-        case TokenKind::Semicolon: return "';'";
-        case TokenKind::Comma: return "','";
-        case TokenKind::Eof: return "EOF";
-        case TokenKind::Error: return "ERROR";
+        case TokKind::Ident: return "Ident";
+        case TokKind::IntConst: return "IntConst";
+        case TokKind::KwInt: return "'int'";
+        case TokKind::KwVoid: return "'void'";
+        case TokKind::KwConst: return "'const'";
+        case TokKind::KwIf: return "'if'";
+        case TokKind::KwElse: return "'else'";
+        case TokKind::KwWhile: return "'while'";
+        case TokKind::KwBreak: return "'break'";
+        case TokKind::KwContinue: return "'continue'";
+        case TokKind::KwReturn: return "'return'";
+        case TokKind::Plus: return "'+'";
+        case TokKind::Minus: return "'-'";
+        case TokKind::Star: return "'*'";
+        case TokKind::Slash: return "'/'";
+        case TokKind::Percent: return "'%'";
+        case TokKind::Assign: return "'='";
+        case TokKind::Eq: return "'=='";
+        case TokKind::Ne: return "'!='";
+        case TokKind::Lt: return "'<'";
+        case TokKind::Gt: return "'>'";
+        case TokKind::Le: return "'<='";
+        case TokKind::Ge: return "'>='";
+        case TokKind::AndAnd: return "'&&'";
+        case TokKind::OrOr: return "'||'";
+        case TokKind::Not: return "'!'";
+        case TokKind::LParen: return "'('";
+        case TokKind::RParen: return "')'";
+        case TokKind::LBrace: return "'{'";
+        case TokKind::RBrace: return "'}'";
+        case TokKind::Semicolon: return "';'";
+        case TokKind::Comma: return "','";
+        case TokKind::Eof: return "EOF";
+        case TokKind::Error: return "ERROR";
     }
     return "?";
 }

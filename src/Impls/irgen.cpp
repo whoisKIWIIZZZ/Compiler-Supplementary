@@ -48,7 +48,7 @@ struct CodegenContext {
 Value* emitExpression(CodegenContext& ctx,Expression* e);
 
 // 5.1: + 不变; - 是 sub 0, v; ! 是 zext(icmp eq v, 0)
-Value* emitUnary(CodegenContext& ctx,UnaryOperator op,Value* v){
+Value* emitUnary(CodegenContext& ctx,UnaryOp op,Value* v){
     (void)ctx;(void)op;(void)v;
     throw_not_implemented("emitUnary");
 }

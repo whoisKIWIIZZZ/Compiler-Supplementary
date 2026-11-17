@@ -37,7 +37,7 @@ int report_usage_error() {
         · 遇到不认识的参数, 或看完参数还没定下模式, 调 report_usage_error 打印用法后
           按参数错误返回.
       · 一次性读入 stdin 的全部内容作为源码.
-      · 调 tokenize_source_text 扫出 Token; -token 模式在这里输出完就返回,
+      · 调 tokenize 扫出 Token; -token 模式在这里输出完就返回,
         有报错时先按 reject 格式列出.
       · 调 parse_token_sequence 组装 AST; -dump-ast 只关心语法结构, 不做语义分析;
         其余模式在语义分析已启用且语法无错时, 再调 check_program_semantics.
@@ -82,7 +82,7 @@ int run_compiler_driver(int argc, char** argv) {
     const string source((istreambuf_iterator<char>(cin)), istreambuf_iterator<char>());
 
     // 第一阶段: 词法分析.
-    const vector<Token> tokens = tokenize_source_text(source, diags);
+    const vector<Token> tokens = tokenize(source, diags);
     if (mode == Mode::Token) {
         // 词法错误按 -ast 的 reject 格式写到 stdout, 后面空一行再列合法 Token.
         if (diags.has_errors()) {
@@ -90,7 +90,7 @@ int run_compiler_driver(int argc, char** argv) {
             cout << '\n';
         }
         for (size_t i = 0; i < tokens.size(); ++i) {
-            if (tokens[i].kind == TokenKind::Eof) {
+            if (tokens[i].kind == TokKind::Eof) {
                 break;
             }
             cout << format_token(i, tokens[i]) << '\n';
