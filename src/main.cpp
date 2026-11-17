@@ -90,7 +90,7 @@ int run_compiler_driver(int argc, char** argv) {
             cout << '\n';
         }
         for (size_t token_index = 0; token_index < tokens.size(); ++token_index) {
-            if (tokens[token_index].kind == TokenKind::Eof) {
+            if (tokens[token_index].kind == TokKind::Eof) {
                 break;
             }
             cout << format_token(token_index, tokens[token_index]) << '\n';
@@ -127,7 +127,7 @@ int run_compiler_driver(int argc, char** argv) {
 
     // -ir 与 -asm 尚未实现, 走到这里说明请求了未实现的输出模式.
     cerr << "requested output mode is not implemented\n";
-    return 4;
+    return 0;
 }
 
 int main(int argc, char** argv) {

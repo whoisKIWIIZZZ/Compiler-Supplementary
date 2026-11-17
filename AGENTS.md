@@ -134,7 +134,7 @@ python3 scripts/test.py -token -v --keep # 保留汇编与可执行文件
 - **使用完整英文单词**：避免自造或非通用缩写（例如使用 `lexeme` 而非 `lex`，使用 `current_line` 而非 `cur_line`，禁用 `skipsth`、`tmp`、`info` 等无明确含义的词）。
 - **类名须体现具体职责与领域实体**：避免使用 `Manager`、`Helper`、`Handler`、`Processor` 等空泛词汇（例如使用 `SemanticChecker`、`SymbolScope`、`AstTypeResolver`，而非 `Checker` 或 `ScopeHelper`）。
 - **函数名须组合 2～3 个（必要时可更多）小写英文单词**：以 `_` 连接，做到仅看函数名即可知道动作、操作对象或前置条件，不依赖跳转查看函数体：
-- 普通操作函数采用 `<动词>_<宾语>[_<限定>]` 结构（例如 `declare_symbol_in_scope`、`lookup_symbol_in_all_scopes`、`check_binary_expression_type`、`skip_whitespace_and_comments`，而非 `declare`、`lookup`、`check`、`skip`）。
+- 普通操作函数采用 `<动词>_<宾语>[_<限定>]` 结构（例如 `declare_symbol_in_scope`、`lookup_symbol_in_all_scopes`、`check_binary_expression_type`、`skipsth`，而非 `declare`、`lookup`、`check`、`skip`）。
 - 返回 `bool` 的判断函数统一以 `is_`、`has_`、`can_`、`should_` 开头（例如 `is_declared_in_current_scope`、`has_valid_return_statement`）。
 
 ### 代码格式与排版
@@ -254,7 +254,7 @@ struct SourceLoc {
       · 空格与制表符: p 与 c 各加 1.
       · 行注释: 吃掉两个斜杠之后到行尾之前的所有字符, 不消费那个换行.
     输出: 无返回值. 出口时 p, l, c 指向下一个 Token 的首字符, 或文件末尾. */
-void skip_whitespace_and_comments(string_view s, int& p, int& l, int& c, Diagnostics& diags);
+void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags);
 
 ```
 

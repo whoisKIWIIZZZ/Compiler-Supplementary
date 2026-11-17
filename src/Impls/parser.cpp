@@ -32,16 +32,16 @@ class Parser {
         输出: 新建的 Unit. 有错也返回, 由调用方看 diagnostics 决定是否使用. */
     Unit* parse_compilation_unit() {
         auto* unit = new Unit;
-        while (!is_current_token_kind(TokenKind::Eof)) {
+        while (!is_current_token_kind(TokKind::Eof)) {
             size_t position_before = position;
-            if (is_current_token_kind(TokenKind::KwInt) ||
-                is_current_token_kind(TokenKind::KwVoid)) {
+            if (is_current_token_kind(TokKind::KwInt) ||
+                is_current_token_kind(TokKind::KwVoid)) {
                 unit->functions.push_back(parse_function_definition());
             } else {
                 report_current_token_error("Lack of function definition");
                 synchronize_function_boundary();
             }
-            if (position == position_before && !is_current_token_kind(TokenKind::Eof)) {
+            if (position == position_before && !is_current_token_kind(TokKind::Eof)) {
                 consume_current_token();
             }
         }
@@ -71,19 +71,19 @@ class Parser {
         return tokens[index];
     }
 
-    bool is_current_token_kind(TokenKind kind) const {
+    bool is_current_token_kind(TokKind kind) const {
         return current_token().kind == kind;
     }
 
     const Token& consume_current_token() {
         const Token& token = current_token();
-        if (token.kind != TokenKind::Eof) {
+        if (token.kind != TokKind::Eof) {
             ++position;
         }
         return token;
     }
 
-    bool consume_token_if_matches(TokenKind kind) {
+    bool consume_token_if_matches(TokKind kind) {
         if (!is_current_token_kind(kind)) {
             return false;
         }
@@ -98,7 +98,7 @@ class Parser {
 
     /*  期望当前 Token 是指定种类, 是就消费掉并返回 true.
         不是则记一条报错并返回 false, 不消费 Token, 要不要同步由调用方决定. */
-    bool expect_token_kind(TokenKind kind, const string& message) {
+    bool expect_token_kind(TokKind kind, const string& message) {
         if (consume_token_if_matches(kind)) {
             return true;
         }
@@ -110,33 +110,33 @@ class Parser {
         停在 ; 时顺手把分号消费掉, 让外层能接着解析下一条语句. */
     void synchronize_statement_boundary() {
         while (true) {
-            if (is_current_token_kind(TokenKind::Eof)) {
+            if (is_current_token_kind(TokKind::Eof)) {
                 break;
             }
 
-            const bool at_boundary = is_current_token_kind(TokenKind::Semicolon) ||
-                                     is_current_token_kind(TokenKind::RBrace) ||
-                                     is_current_token_kind(TokenKind::KwIf) ||
-                                     is_current_token_kind(TokenKind::KwWhile) ||
-                                     is_current_token_kind(TokenKind::KwReturn);
+            const bool at_boundary = is_current_token_kind(TokKind::Semicolon) ||
+                                     is_current_token_kind(TokKind::RBrace) ||
+                                     is_current_token_kind(TokKind::KwIf) ||
+                                     is_current_token_kind(TokKind::KwWhile) ||
+                                     is_current_token_kind(TokKind::KwReturn);
             if (at_boundary) {
                 break;
             }
 
             consume_current_token();
         }
-        consume_token_if_matches(TokenKind::Semicolon);
+        consume_token_if_matches(TokKind::Semicolon);
     }
 
     /*  顶层同步: 跳过 Token 直到 int、void 或 Eof, 即下一个函数定义的开头. */
     void synchronize_function_boundary() {
         while (true) {
-            if (is_current_token_kind(TokenKind::Eof)) {
+            if (is_current_token_kind(TokKind::Eof)) {
                 break;
             }
 
-            const bool starts_int_function = is_current_token_kind(TokenKind::KwInt);
-            const bool starts_void_function = is_current_token_kind(TokenKind::KwVoid);
+            const bool starts_int_function = is_current_token_kind(TokKind::KwInt);
+            const bool starts_void_function = is_current_token_kind(TokKind::KwVoid);
             if (starts_int_function || starts_void_function) {
                 break;
             }
@@ -156,7 +156,7 @@ class Parser {
         if (count_reported_errors() > errors_before) {
             // 已经报过错就直接同步
             synchronize_statement_boundary();
-        } else if (!expect_token_kind(TokenKind::Semicolon, "Lack of ';'")) {
+        } else if (!expect_token_kind(TokKind::Semicolon, "Lack of ';'")) {
             synchronize_statement_boundary();
         }
     }
@@ -167,10 +167,10 @@ class Parser {
     Func* parse_function_definition() {
         const Token& type_token = consume_current_token();
         auto* function = new Func;
-        function->return_type = (type_token.kind == TokenKind::KwVoid ? Type::VOID : Type::INT);
+        function->return_type = (type_token.kind == TokKind::KwVoid ? Type::VOID : Type::INT);
         function->location = type_token.location;
 
-        if (is_current_token_kind(TokenKind::Ident)) {
+        if (is_current_token_kind(TokKind::Ident)) {
             const Token& name_token = consume_current_token();
             function->name = name_token.lexeme;
             function->location = name_token.location;
@@ -178,36 +178,36 @@ class Parser {
             report_current_token_error("Lack of function name");
         }
 
-        expect_token_kind(TokenKind::LParen, "Lack of '('");
-        if (!is_current_token_kind(TokenKind::RParen)) {
+        expect_token_kind(TokKind::LParen, "Lack of '('");
+        if (!is_current_token_kind(TokKind::RParen)) {
             parse_parameter_list(function->parameters);
         }
-        expect_token_kind(TokenKind::RParen, "Lack of ')'");
+        expect_token_kind(TokKind::RParen, "Lack of ')'");
         function->body = parse_statement_block();
         return function;
     }
 
     /*  解析形参表并把每个形参追加到 parameters. 形参一律是 int 加名字, 逗号分隔.*/
     void parse_parameter_list(vector<Parameter>& parameters) {
-        while (!is_current_token_kind(TokenKind::RParen) &&
-               !is_current_token_kind(TokenKind::LBrace) &&
-               !is_current_token_kind(TokenKind::Eof)) {
-            if (!is_current_token_kind(TokenKind::KwInt)) {
+        while (!is_current_token_kind(TokKind::RParen) &&
+               !is_current_token_kind(TokKind::LBrace) &&
+               !is_current_token_kind(TokKind::Eof)) {
+            if (!is_current_token_kind(TokKind::KwInt)) {
                 report_current_token_error("Lack of 'int'");
-                while (!is_current_token_kind(TokenKind::Comma) &&
-                       !is_current_token_kind(TokenKind::RParen) &&
-                       !is_current_token_kind(TokenKind::LBrace) &&
-                       !is_current_token_kind(TokenKind::Eof)) {
+                while (!is_current_token_kind(TokKind::Comma) &&
+                       !is_current_token_kind(TokKind::RParen) &&
+                       !is_current_token_kind(TokKind::LBrace) &&
+                       !is_current_token_kind(TokKind::Eof)) {
                     consume_current_token();
                 }
-                if (!consume_token_if_matches(TokenKind::Comma)) {
+                if (!consume_token_if_matches(TokKind::Comma)) {
                     break;
                 }
                 continue;
             }
 
             consume_current_token();
-            if (is_current_token_kind(TokenKind::Ident)) {
+            if (is_current_token_kind(TokKind::Ident)) {
                 const Token& name_token = consume_current_token();
                 Parameter parameter;
                 parameter.name = name_token.lexeme;
@@ -216,7 +216,7 @@ class Parser {
             } else {
                 report_current_token_error("Lack of parameter name");
             }
-            if (!consume_token_if_matches(TokenKind::Comma)) {
+            if (!consume_token_if_matches(TokKind::Comma)) {
                 break;
             }
         }
@@ -226,26 +226,26 @@ class Parser {
         缺左花括号时报错并返回空块; 缺右花括号时报错, 用当前 Token 的位置填
         right_brace_location. */
     Statement* parse_statement_block() {
-        if (!is_current_token_kind(TokenKind::LBrace)) {
+        if (!is_current_token_kind(TokKind::LBrace)) {
             report_current_token_error("Lack of '{'");
             return create_statement_node(StatementKind::BLOCK, current_token().location);
         }
 
         const Token& open = consume_current_token();
         auto* block = create_statement_node(StatementKind::BLOCK, open.location);
-        while (!is_current_token_kind(TokenKind::RBrace) &&
-               !is_current_token_kind(TokenKind::Eof)) {
+        while (!is_current_token_kind(TokKind::RBrace) &&
+               !is_current_token_kind(TokKind::Eof)) {
             size_t position_before = position;
             Statement* statement = parse_statement();
             if (statement) {
                 block->statements.push_back(statement);
             }
-            if (position == position_before && !is_current_token_kind(TokenKind::Eof)) {
+            if (position == position_before && !is_current_token_kind(TokKind::Eof)) {
                 consume_current_token();
             }
         }
 
-        if (is_current_token_kind(TokenKind::RBrace)) {
+        if (is_current_token_kind(TokKind::RBrace)) {
             block->right_brace_location = current_token().location;
             consume_current_token();
         } else {
@@ -257,43 +257,43 @@ class Parser {
 
     /*  解析一条语句, 按当前 Token 分派到对应子规则, 都不匹配时当表达式语句处理. */
     Statement* parse_statement() {
-        if (is_current_token_kind(TokenKind::LBrace)) {
+        if (is_current_token_kind(TokKind::LBrace)) {
             return parse_statement_block();
         }
-        if (is_current_token_kind(TokenKind::Semicolon)) {
+        if (is_current_token_kind(TokKind::Semicolon)) {
             const Token& semicolon = consume_current_token();
             return create_statement_node(StatementKind::EMPTY, semicolon.location);
         }
-        if (is_current_token_kind(TokenKind::KwInt) || is_current_token_kind(TokenKind::KwConst)) {
+        if (is_current_token_kind(TokKind::KwInt) || is_current_token_kind(TokKind::KwConst)) {
             return parse_variable_declaration();
         }
-        if (is_current_token_kind(TokenKind::KwIf)) {
+        if (is_current_token_kind(TokKind::KwIf)) {
             return parse_if_statement();
         }
-        if (is_current_token_kind(TokenKind::KwWhile)) {
+        if (is_current_token_kind(TokKind::KwWhile)) {
             return parse_while_statement();
         }
-        if (is_current_token_kind(TokenKind::KwBreak)) {
+        if (is_current_token_kind(TokKind::KwBreak)) {
             return parse_break_or_continue(StatementKind::BREAK);
         }
-        if (is_current_token_kind(TokenKind::KwContinue)) {
+        if (is_current_token_kind(TokKind::KwContinue)) {
             return parse_break_or_continue(StatementKind::CONTINUE);
         }
-        if (is_current_token_kind(TokenKind::KwReturn)) {
+        if (is_current_token_kind(TokKind::KwReturn)) {
             return parse_return_statement();
         }
-        if (is_current_token_kind(TokenKind::KwElse)) {
+        if (is_current_token_kind(TokKind::KwElse)) {
             // 多余的 else: 报错后把它后面那条语句解析完再丢掉, 否则花括号会配错对.
             const Token& keyword = consume_current_token();
             diagnostics.report_error(keyword.location, "unexpected 'else'");
-            if (!is_current_token_kind(TokenKind::Semicolon) &&
-                !is_current_token_kind(TokenKind::RBrace) &&
-                !is_current_token_kind(TokenKind::Eof)) {
+            if (!is_current_token_kind(TokKind::Semicolon) &&
+                !is_current_token_kind(TokKind::RBrace) &&
+                !is_current_token_kind(TokKind::Eof)) {
                 parse_statement();
             }
             return create_statement_node(StatementKind::EMPTY, keyword.location);
         }
-        if (is_current_token_kind(TokenKind::Ident) && peek_token(1).kind == TokenKind::Assign) {
+        if (is_current_token_kind(TokKind::Ident) && peek_token(1).kind == TokKind::Assign) {
             return parse_assignment_statement();
         }
         return parse_expression_statement();
@@ -303,7 +303,7 @@ class Parser {
     Statement* parse_break_or_continue(StatementKind kind) {
         const Token& keyword = consume_current_token();
         auto* statement = create_statement_node(kind, keyword.location);
-        if (!expect_token_kind(TokenKind::Semicolon, "Lack of ';'")) {
+        if (!expect_token_kind(TokKind::Semicolon, "Lack of ';'")) {
             synchronize_statement_boundary();
         }
         return statement;
@@ -314,8 +314,8 @@ class Parser {
         const Token& keyword = consume_current_token();
         auto* statement = create_statement_node(StatementKind::RETURN, keyword.location);
         size_t errors_before = count_reported_errors();
-        if (!is_current_token_kind(TokenKind::Semicolon) &&
-            !is_current_token_kind(TokenKind::RBrace) && !is_current_token_kind(TokenKind::Eof)) {
+        if (!is_current_token_kind(TokKind::Semicolon) &&
+            !is_current_token_kind(TokKind::RBrace) && !is_current_token_kind(TokKind::Eof)) {
             statement->expression = parse_expression();
         }
         finish_statement_with_semicolon(errors_before);
@@ -325,12 +325,12 @@ class Parser {
     /*  解析 [const] int 名字 [= 表达式]; . const 声明缺初值时报 Lack of '='. */
     Statement* parse_variable_declaration() {
         size_t errors_before = count_reported_errors();
-        bool is_const = consume_token_if_matches(TokenKind::KwConst);
-        expect_token_kind(TokenKind::KwInt, "Lack of 'int'");
+        bool is_const = consume_token_if_matches(TokKind::KwConst);
+        expect_token_kind(TokKind::KwInt, "Lack of 'int'");
 
         SourceLocation location = current_token().location;
         string name;
-        if (is_current_token_kind(TokenKind::Ident)) {
+        if (is_current_token_kind(TokKind::Ident)) {
             const Token& name_token = consume_current_token();
             name = name_token.lexeme;
             location = name_token.location;
@@ -341,7 +341,7 @@ class Parser {
         auto* statement = create_statement_node(StatementKind::DECL, location);
         statement->name = name;
         statement->is_const = is_const;
-        if (consume_token_if_matches(TokenKind::Assign)) {
+        if (consume_token_if_matches(TokKind::Assign)) {
             statement->expression = parse_expression();
         } else if (is_const) {
             report_current_token_error("Lack of '='");
@@ -368,17 +368,17 @@ class Parser {
     Statement* parse_if_statement() {
         const Token& keyword = consume_current_token();
         auto* statement = create_statement_node(StatementKind::IF, keyword.location);
-        bool parenthesis_found = expect_token_kind(TokenKind::LParen, "Lack of '('");
-        if (parenthesis_found && is_current_token_kind(TokenKind::RParen)) {
+        bool parenthesis_found = expect_token_kind(TokKind::LParen, "Lack of '('");
+        if (parenthesis_found && is_current_token_kind(TokKind::RParen)) {
             report_current_token_error("Lack of expression");
-        } else if (!is_current_token_kind(TokenKind::RParen) &&
-                   !is_current_token_kind(TokenKind::LBrace) &&
-                   !is_current_token_kind(TokenKind::Eof)) {
+        } else if (!is_current_token_kind(TokKind::RParen) &&
+                   !is_current_token_kind(TokKind::LBrace) &&
+                   !is_current_token_kind(TokKind::Eof)) {
             statement->condition = parse_expression();
         }
-        expect_token_kind(TokenKind::RParen, "Lack of ')'");
+        expect_token_kind(TokKind::RParen, "Lack of ')'");
         statement->then_branch = parse_statement();
-        if (consume_token_if_matches(TokenKind::KwElse)) {
+        if (consume_token_if_matches(TokKind::KwElse)) {
             statement->else_branch = parse_statement();
         }
         return statement;
@@ -391,22 +391,22 @@ class Parser {
     Statement* parse_while_statement() {
         const Token& keyword = consume_current_token();
         auto* statement = create_statement_node(StatementKind::WHILE, keyword.location);
-        bool parenthesis_found = expect_token_kind(TokenKind::LParen, "Lack of '('");
-        if (parenthesis_found && is_current_token_kind(TokenKind::RParen)) {
+        bool parenthesis_found = expect_token_kind(TokKind::LParen, "Lack of '('");
+        if (parenthesis_found && is_current_token_kind(TokKind::RParen)) {
             report_current_token_error("Lack of expression");
-        } else if (!is_current_token_kind(TokenKind::RParen) &&
-                   !is_current_token_kind(TokenKind::LBrace) &&
-                   !is_current_token_kind(TokenKind::Eof)) {
+        } else if (!is_current_token_kind(TokKind::RParen) &&
+                   !is_current_token_kind(TokKind::LBrace) &&
+                   !is_current_token_kind(TokKind::Eof)) {
             statement->condition = parse_expression();
         }
 
         // 左括号丢了, 右括号的位置无从判断; 不补报, 直接进入恢复流程.
         if (parenthesis_found) {
-            expect_token_kind(TokenKind::RParen, "Lack of ')'");
+            expect_token_kind(TokKind::RParen, "Lack of ')'");
         }
 
         if (!parenthesis_found) {
-            if (is_current_token_kind(TokenKind::LBrace)) {
+            if (is_current_token_kind(TokKind::LBrace)) {
                 statement->body = parse_statement_block();
             } else {
                 // 缺右括号时同步到语句边界, 用空体占位, 避免吃掉下一条语句.
@@ -449,7 +449,7 @@ class Parser {
 
     Expression* parse_or_expression() {
         Expression* left = parse_and_expression();
-        while (left && is_current_token_kind(TokenKind::OrOr)) {
+        while (left && is_current_token_kind(TokKind::OrOr)) {
             const Token& operator_token = consume_current_token();
             Expression* right = parse_and_expression();
             if (!right) {
@@ -463,7 +463,7 @@ class Parser {
 
     Expression* parse_and_expression() {
         Expression* left = parse_relation_expression();
-        while (left && is_current_token_kind(TokenKind::AndAnd)) {
+        while (left && is_current_token_kind(TokKind::AndAnd)) {
             const Token& operator_token = consume_current_token();
             Expression* right = parse_relation_expression();
             if (!right) {
@@ -480,12 +480,12 @@ class Parser {
         while (left) {
             BinaryOperator binary_operator;
             switch (current_token().kind) {
-                case TokenKind::Lt: binary_operator = BinaryOperator::LT; break;
-                case TokenKind::Gt: binary_operator = BinaryOperator::GT; break;
-                case TokenKind::Le: binary_operator = BinaryOperator::LE; break;
-                case TokenKind::Ge: binary_operator = BinaryOperator::GE; break;
-                case TokenKind::Eq: binary_operator = BinaryOperator::EQ; break;
-                case TokenKind::Ne: binary_operator = BinaryOperator::NE; break;
+                case TokKind::Lt: binary_operator = BinaryOperator::LT; break;
+                case TokKind::Gt: binary_operator = BinaryOperator::GT; break;
+                case TokKind::Le: binary_operator = BinaryOperator::LE; break;
+                case TokKind::Ge: binary_operator = BinaryOperator::GE; break;
+                case TokKind::Eq: binary_operator = BinaryOperator::EQ; break;
+                case TokKind::Ne: binary_operator = BinaryOperator::NE; break;
                 default: return left;
             }
             const Token& operator_token = consume_current_token();
@@ -500,11 +500,11 @@ class Parser {
 
     Expression* parse_additive_expression() {
         Expression* left = parse_multiplicative_expression();
-        while (left && (is_current_token_kind(TokenKind::Plus) ||
-                        is_current_token_kind(TokenKind::Minus))) {
+        while (left && (is_current_token_kind(TokKind::Plus) ||
+                        is_current_token_kind(TokKind::Minus))) {
             const Token& operator_token = consume_current_token();
             BinaryOperator binary_operator =
-                operator_token.kind == TokenKind::Plus ? BinaryOperator::ADD : BinaryOperator::SUB;
+                operator_token.kind == TokKind::Plus ? BinaryOperator::ADD : BinaryOperator::SUB;
             Expression* right = parse_multiplicative_expression();
             if (!right) {
                 break;
@@ -515,9 +515,9 @@ class Parser {
     }
 
     bool is_multiplicative_operator() const {
-        const bool is_star = is_current_token_kind(TokenKind::Star);
-        const bool is_slash = is_current_token_kind(TokenKind::Slash);
-        const bool is_percent = is_current_token_kind(TokenKind::Percent);
+        const bool is_star = is_current_token_kind(TokKind::Star);
+        const bool is_slash = is_current_token_kind(TokKind::Slash);
+        const bool is_percent = is_current_token_kind(TokKind::Percent);
         return is_star || is_slash || is_percent;
     }
 
@@ -526,10 +526,10 @@ class Parser {
         while (left && is_multiplicative_operator()) {
             const Token& operator_token = consume_current_token();
             BinaryOperator binary_operator = BinaryOperator::MUL;
-            if (operator_token.kind == TokenKind::Slash) {
+            if (operator_token.kind == TokKind::Slash) {
                 binary_operator = BinaryOperator::DIV;
             }
-            if (operator_token.kind == TokenKind::Percent) {
+            if (operator_token.kind == TokKind::Percent) {
                 binary_operator = BinaryOperator::MOD;
             }
             Expression* right = parse_unary_expression();
@@ -542,8 +542,8 @@ class Parser {
     }
 
     Expression* parse_unary_expression() {
-        if (is_current_token_kind(TokenKind::Plus) || is_current_token_kind(TokenKind::Minus) ||
-            is_current_token_kind(TokenKind::Not)) {
+        if (is_current_token_kind(TokKind::Plus) || is_current_token_kind(TokKind::Minus) ||
+            is_current_token_kind(TokKind::Not)) {
             const Token& operator_token = consume_current_token();
             Expression* operand = parse_unary_expression();
             if (!operand) {
@@ -552,10 +552,10 @@ class Parser {
 
             auto* expression =
                 create_expression_node(ExpressionKind::UNARY, operator_token.location);
-            if (operator_token.kind == TokenKind::Minus) {
+            if (operator_token.kind == TokKind::Minus) {
                 expression->unary_operator = UnaryOperator::MINUS;
             }
-            if (operator_token.kind == TokenKind::Not) {
+            if (operator_token.kind == TokKind::Not) {
                 expression->unary_operator = UnaryOperator::NOT;
             }
             expression->left_operand = operand;
@@ -576,35 +576,35 @@ class Parser {
           · 都不是: 报 Lack of expression.
         输出: 表达式节点. 最后一种情况返回 nullptr, 调用方遇空就停止向上构造. */
     Expression* parse_primary_expression() {
-        if (is_current_token_kind(TokenKind::IntConst)) {
+        if (is_current_token_kind(TokKind::IntConst)) {
             const Token& token = consume_current_token();
             auto* expression = create_expression_node(ExpressionKind::NUMBER, token.location);
             expression->value = token.value;
             return expression;
         }
 
-        if (is_current_token_kind(TokenKind::Ident)) {
+        if (is_current_token_kind(TokKind::Ident)) {
             const Token& name = consume_current_token();
-            if (consume_token_if_matches(TokenKind::LParen)) {
+            if (consume_token_if_matches(TokKind::LParen)) {
                 auto* expression = create_expression_node(ExpressionKind::CALL, name.location);
                 expression->name = name.lexeme;
-                if (!is_current_token_kind(TokenKind::RParen)) {
+                if (!is_current_token_kind(TokKind::RParen)) {
                     while (true) {
                         Expression* argument = parse_expression();
                         if (argument) {
                             expression->arguments.push_back(argument);
                         }
-                        if (!consume_token_if_matches(TokenKind::Comma)) {
+                        if (!consume_token_if_matches(TokKind::Comma)) {
                             break;
                         }
-                        if (is_current_token_kind(TokenKind::RParen) ||
-                            is_current_token_kind(TokenKind::Eof)) {
+                        if (is_current_token_kind(TokKind::RParen) ||
+                            is_current_token_kind(TokKind::Eof)) {
                             report_current_token_error("Lack of expression");
                             break;
                         }
                     }
                 }
-                expect_token_kind(TokenKind::RParen, "Lack of ')'");
+                expect_token_kind(TokKind::RParen, "Lack of ')'");
                 return expression;
             }
 
@@ -613,9 +613,9 @@ class Parser {
             return expression;
         }
 
-        if (consume_token_if_matches(TokenKind::LParen)) {
+        if (consume_token_if_matches(TokKind::LParen)) {
             Expression* expression = parse_expression();
-            expect_token_kind(TokenKind::RParen, "Lack of ')'");
+            expect_token_kind(TokKind::RParen, "Lack of ')'");
             return expression;
         }
 
