@@ -26,9 +26,11 @@
 提交信息格式统一为 `<阶段>: <简述>`，简述使用简明中文陈述具体变更：
 
 ```
+
 part1: 实现标识符与整型常量的词法扫描
 part1: 修复多行注释跨行时的状态回退缺陷
 docs: 补充 Token 类型名称映射表
+
 ```
 
 - 阶段标识限定为：`part1` 至 `part6`、`part0-docs`、`docs`、`build`、`fix`。
@@ -44,6 +46,7 @@ docs: 补充 Token 类型名称映射表
 git status --short            # 检查是否存在未跟踪的临时文件或构建产物
 git add -An                   # 预演暂存，核对变更文件列表与体积
 du -sh . --exclude=.git       # 检查工作区体积，排查未生效的 .gitignore 规则
+
 ```
 
 改动过代码或注释后，再做以下检查：
@@ -61,6 +64,7 @@ for i, line in enumerate(open(sys.argv[1], encoding='utf-8'), 1):
     if width(line.rstrip()) > 99:
         print(sys.argv[1], i, width(line.rstrip()))
 EOF
+
 ```
 
 整行达到 100 列会让 clang-format 放弃紧随其后的整组行尾注释对齐，把 `NAME,    // 说明` 压成 `NAME, // 说明`。块注释续行比 `//` 多占 4 列，正文可用宽度是 95 列。
@@ -99,6 +103,7 @@ python3 tests/test.py -asm             # 功能 + 性能，性能默认加 -opt
 python3 tests/test.py -asm --no-opt    # 性能用例也不加 -opt
 python3 tests/test.py -asm tests/codegen/functional/f01_minimal.c
 python3 tests/test.py -token -v --keep # 保留汇编与可执行文件
+
 ```
 
 ### 阶段回归验证
@@ -116,21 +121,65 @@ python3 tests/test.py -token -v --keep # 保留汇编与可执行文件
 
 全项目统一遵循以下命名约定：
 
-| 目标对象                             | 命名形式                          | 示例                                        |
-| ------------------------------------ | --------------------------------- | ------------------------------------------- |
-| 类型名（类、结构体、枚举、类型别名） | `PascalCase`                      | `Token`、`BasicBlock`、`SymbolTable`        |
-| 函数名、变量名、局部对象             | `snake_case`                      | `next_token`、`line_number`、`current_char` |
-| 常量、宏、枚举常量                   | `UPPER_SNAKE_CASE`                | `MAX_TOKEN_LENGTH`、`DEFAULT_BUFFER_SIZE`   |
-| 源文件与头文件                       | `snake_case.h` / `snake_case.cpp` | `token_stream.cpp`、`ast_node.h`            |
-| 类与结构体的私有成员变量             | 结尾添加下划线 `snake_case_`      | `line_number_`、`source_buffer_`            |
+| 目标对象                             | 命名形式                          | 示例                                                      |
+| ------------------------------------ | --------------------------------- | --------------------------------------------------------- |
+| 类型名（类、结构体、枚举、类型别名） | `PascalCase`                      | `Token`、`BasicBlock`、`SymbolTable`、`SemanticChecker`   |
+| 函数名、变量名、局部对象             | `snake_case`                      | `declare_symbol_in_scope`、`line_number`、`current_scope` |
+| 常量、宏、枚举常量                   | `UPPER_SNAKE_CASE`                | `MAX_TOKEN_LENGTH`、`DEFAULT_BUFFER_SIZE`                 |
+| 源文件与头文件                       | `snake_case.h` / `snake_case.cpp` | `token_stream.cpp`、`ast_node.h`                          |
+| 类与结构体的私有成员变量             | 结尾添加下划线 `snake_case_`      | `line_number_`、`source_buffer_`、`scopes_`               |
 
-标识符须使用完整英文单词，避免自造或非通用缩写（例如使用 `lexeme` 而非 `lex`，使用 `current_line` 而非 `cur_line`）。
+命名须同时满足**完整性**与**自解释性**，宁可名称长一些，也禁止为了省字符而牺牲信息量：
+
+- **使用完整英文单词**：避免自造或非通用缩写（例如使用 `lexeme` 而非 `lex`，使用 `current_line` 而非 `cur_line`，禁用 `skipsth`、`tmp`、`info` 等无明确含义的词）。
+- **类名须体现具体职责与领域实体**：避免使用 `Manager`、`Helper`、`Handler`、`Processor` 等空泛词汇（例如使用 `SemanticChecker`、`SymbolScope`、`AstTypeResolver`，而非 `Checker` 或 `ScopeHelper`）。
+- **函数名须组合 2～3 个（必要时可更多）小写英文单词**：以 `_` 连接，做到仅看函数名即可知道动作、操作对象或前置条件，不依赖跳转查看函数体：
+- 普通操作函数采用 `<动词>_<宾语>[_<限定>]` 结构（例如 `declare_symbol_in_scope`、`lookup_symbol_in_all_scopes`、`check_binary_expression_type`、`skip_whitespace_and_comments`，而非 `declare`、`lookup`、`check`、`skip`）。
+- 返回 `bool` 的判断函数统一以 `is_`、`has_`、`can_`、`should_` 开头（例如 `is_declared_in_current_scope`、`has_valid_return_statement`）。
 
 ### 代码格式与排版
 
 - 文本文件编码统一为 UTF-8，换行符统一为 LF（禁止提交 CRLF 换行符）。
 - 函数与控制结构的大括号与声明同行（Attach），由 `.clang-format` 的 `BreakBeforeBraces: Attach` 保证。
 - `#include` 顺序：当前源文件对应的头文件 → C/C++ 标准库头文件 → 外部第三方库头文件 → 项目内部其他头文件；不同类别之间空一行分隔。
+
+### 代码可读性与展开原则
+
+代码编写遵循**直白展开优先于紧凑炫技**（“笨一点没关系，要的是可读性”），确保协作者与 AI 代理无需脑内拆解表达式即可扫读理解：
+
+- **禁止单行高密度链式写法**：禁止将多层容器访问、原地插入与返回值解包压缩进同一行表达式（如 `scopes_.back().emplace(name, symbol).second`）。复杂操作必须拆成多个独立步骤，先用命名清晰的局部变量承接中间状态，再进行判断或修改。
+- **控制流强制换行与花括号**：`if`、`else`、`for`、`while` 等控制语句的分支体严禁与条件写在同一行（禁止 `if (cond) return true;`），必须换行并使用花括号 `{}` 包裹。
+- **按逻辑步骤空行留白**：函数体内部按“获取上下文 → 条件检查/早退 → 核心修改 → 返回结果”分段，不同步骤之间用空行隔开，避免代码紧凑堆叠。
+- **用直观步骤代替技巧性注释**：不要写紧凑代码再靠行尾注释解释 C++ 库函数返回值细节（如解释 `emplace` 返回 `pair<iterator, bool>`）；应改用语义直观的常规写法（如先 `find` 检查、再 `insert` 插入），并在关键步骤上方用简短 `//` 注释说明业务意图。
+
+**反例（过于紧凑、依赖注释解释语法技巧）：**
+
+```cpp
+bool SemanticChecker::declare(const std::string& name, const Symbol& symbol) {
+    if (scopes_.back().emplace(name, symbol).second) return true;//对unorderedmap的emplace操作会返回pair<iterator, bool>
+
+```
+
+**正例（命名清晰、分步拆解、留白与意图注释清楚）：**
+
+```cpp
+bool SemanticChecker::declare_symbol_in_scope(const std::string& name,
+                                              const Symbol& symbol) {
+    // 先拿到当前的作用域, 看看里面有没有这个名字.
+    auto& current_scope = scopes_.back();
+
+    if (current_scope.find(name) != current_scope.end()) {
+        // 找到了, 说明重复声明了.
+        return false;
+    }
+
+    // 没有找到, 说明是新变量, 那就插进去.
+    current_scope.insert({name, symbol});
+
+    return true;
+}
+
+```
 
 ### 标准库使用
 
@@ -158,6 +207,7 @@ python3 tests/test.py -token -v --keep # 保留汇编与可执行文件
 ```cpp
 /* 记录单点坐标, line 与 column 都从 1 开始. */
 struct SourceLoc {
+
 ```
 
 多行的写法：正文从 `/*` 所在行的两个空格之后开始，后续每行与第一行正文左对齐，`*/` 收在最后一行的正文末尾。
@@ -166,6 +216,7 @@ struct SourceLoc {
     /*  -ast 失败时的处理. 先往 stdout 写一行 reject, 再按行号升序每行写一个错误.
         每个错误占一行, 格式是 <0-based 行号> [报错信息], 报错信息为空时省略. */
     void print_reject(std::ostream& out) const {
+
 ```
 
 续行的缩进量是所在行的缩进加 4 格。不写成每行以 `*` 开头的形式。
@@ -186,12 +237,12 @@ struct SourceLoc {
 - 复杂算法（有限自动机构造、文法消除左递归、寄存器分配）在头部写明算法名称与依据，再在函数内部节点上加 `//` 注释。
 - 注释按语义断行：一行写一个完整的句子或一个完整的判断，不把一个句子拆成几行。
 - 标点用半角：句末写 `.`，句内停顿写 `,`，引出说明写 `:`，括号写 `()`，不写全角 `。，：；（）`。顿号 `、` 保留全角，它是中文列举专用符号，没有对应的半角写法。
-- 自解释的代码不写注释。函数名、参数名、表达式本身已经说清在做什么时，再加一行复述只是噪声。判据是去掉注释后读者还能不能看懂，能看懂就不写。
-- 禁止无实质信息的重复注释（例如为自解释的代码逐行翻译）。
+- 禁止无意义的语法复述注释（例如 `i++; // i 加 1` 或解释标准库函数返回 `pair<iterator, bool>` 这类语言细节）。
+- 鼓励在分步逻辑节点前用简短 `//` 注释点明当前步骤的业务意图与状态假设（例如说明“这一步要检查什么”、“走到这里说明处于什么状态”），帮助读者快速扫读逻辑脉络。
 
 **复杂函数的算法说明**
 
-复杂度不低于 `src/Impls/lexer.cpp` 里 `scanToken` 的函数，注释写成标题加「输入 / 过程 / 输出」三段，过程用缩进的项目符号分步。判据是有没有多步状态推进、回退或错误恢复，不看行数：`dfa_step` 分支虽多但只是查表，不适用这套写法。
+复杂度不低于 `src/Impls/lexer.cpp` 里 `scan_next_token` 的函数，注释写成标题加「输入 / 过程 / 输出」三段，过程用缩进的项目符号分步。判据是有没有多步状态推进、回退或错误恢复，不看行数：`dfa_step` 分支虽多但只是查表，不适用这套写法。
 
 ```cpp
 /*  跳过空白与注释
@@ -203,7 +254,8 @@ struct SourceLoc {
       · 空格与制表符: p 与 c 各加 1.
       · 行注释: 吃掉两个斜杠之后到行尾之前的所有字符, 不消费那个换行.
     输出: 无返回值. 出口时 p, l, c 指向下一个 Token 的首字符, 或文件末尾. */
-void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags);
+void skip_whitespace_and_comments(string_view s, int& p, int& l, int& c, Diagnostics& diags);
+
 ```
 
 其余函数按「显然则省略」处理，写一两句说明做什么、失败时怎么办，或直接不写。
@@ -234,10 +286,10 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags);
 
 以下列出历史参考课件与官方当前生效规范之间的差异，开发时统一以官方站点规范为准：
 
-| 差异项目           | 表现形式                                                                                  | 规范标准与处理方案                                                                                                                           |
-| ------------------ | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| NUMBER 终结符正则  | 早期课件 PDF（第 8、9 页）定义为 `-?(0\|[1-9][0-9]*)`，包含负号前缀                       | 官方站点已更正为 `(0\|[1-9][0-9]*)`（不含负号）。负号统一由语法分析作为一元表达式运算符处理。严格以官方站点 `/docs/reference/grammar` 为准。 |
-| 变量初始化语义约束 | 课件 PDF 描述为“每个变量声明语句只声明一个变量，且必须带有初始化表达式”                   | 官方文档与文法明确允许局部变量省略初始值（`int a;`）。以官方站点为准。                                                                       |
-| 文法定义文字笔误   | 部分课件与自建文法笔记中存在开始符号误写为 `CompUint`、注释符号被 Markdown 转义丢失等情况 | 开始符号为 `CompUnit`。文法定义直接以官方站点 `/docs/reference/grammar` 为准。                                                               |
-| 目录结构说明       | 指南环境搭建页中的目录树仅为示例                                                          | 实际项目结构以仓库根目录 `README.md` 的目录规范及希冀评测要求为准。                                                                          |
-| 错误诊断行号基准   | 编译错误报告行号以 0 为起始基准（Line 0），与常见文本编辑器的 1 开始计数不同              | 错误诊断输出严格遵循课程统一驱动接口与语法规范定义的 0 基准行号要求。                                                                        |
+| 差异项目           | 表现形式                                                                                  | 规范标准与处理方案                                                             |
+| ------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| NUMBER 终结符正则  | 早期课件 PDF（第 8、9 页）定义为 `-?(0                                                    | [1-9][0-9]\*)`，包含负号前缀                                                   | 官方站点已更正为 `(0 | [1-9][0-9]\*)`（不含负号）。负号统一由语法分析作为一元表达式运算符处理。严格以官方站点 `/docs/reference/grammar` 为准。 |
+| 变量初始化语义约束 | 课件 PDF 描述为“每个变量声明语句只声明一个变量，且必须带有初始化表达式”                   | 官方文档与文法明确允许局部变量省略初始值（`int a;`）。以官方站点为准。         |
+| 文法定义文字笔误   | 部分课件与自建文法笔记中存在开始符号误写为 `CompUint`、注释符号被 Markdown 转义丢失等情况 | 开始符号为 `CompUnit`。文法定义直接以官方站点 `/docs/reference/grammar` 为准。 |
+| 目录结构说明       | 指南环境搭建页中的目录树仅为示例                                                          | 实际项目结构以仓库根目录 `README.md` 的目录规范及希冀评测要求为准。            |
+| 错误诊断行号基准   | 编译错误报告行号以 0 为起始基准（Line 0），与常见文本编辑器的 1 开始计数不同              | 错误诊断输出严格遵循课程统一驱动接口与语法规范定义的 0 基准行号要求。          |
