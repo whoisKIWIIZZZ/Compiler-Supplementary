@@ -134,8 +134,8 @@ python3 scripts/test.py -token -v --keep # 保留汇编与可执行文件
 命名以可读性为准：函数名要见名知意，变量名保持简洁，不为了省字符牺牲关键信息，也不为了“完整”把短名强行拉长。
 
 - **函数名**：以 2～3 个完整英文单词为主，下划线一般 1 个，最多 2 个；做到仅看函数名即可知道动作、操作对象或前置条件。
-- **普通操作函数**采用 `<动词>_<宾语>[_<限定>]` 结构（例如 `parse_statement`、`scan_next_token`、`skip_whitespace_comments`，而非 `parse`、`scan`、`skip`）。
-- **返回 `bool` 的判断函数**统一以 `is_`、`has_`、`can_`、`should_` 开头（例如 `is_token_kind`、`has_errors`、`is_valid_token`）。
+- **普通操作函数**采用 `<动词>_<宾语>[_<限定>]` 结构（例如 `parse_statement`、`scan_next_token`、`skipsth`，而非 `parse`、`scan`、`skip`）。
+- **返回 `bool` 的判断函数**统一以 `is_`、`has_`、`can_`、`should_` 开头（例如 `kind`、`has_errors`、`is_valid_token`）。
 - **变量名**：保持简洁，上下文清楚时允许 `i`、`p`、`l`、`c`、`s`、`n`、`ch`、`st`、`tok`、`loc`、`expr`、`stmt`、`lhs`、`rhs` 等短名；禁止 `tmp`、`res` 这类无信息缩写。
 - **类名须体现具体职责与领域实体**：避免使用 `Manager`、`Helper`、`Handler`、`Processor` 等空泛词汇（例如使用 `SemaChecker`、`SymbolScope`、`AstTypeResolver`，而非 `Checker` 或 `ScopeHelper`）。
 
@@ -255,7 +255,7 @@ struct SourceLoc {
       · 空格与制表符: p 与 c 各加 1.
       · 行注释: 吃掉两个斜杠之后到行尾之前的所有字符, 不消费那个换行.
     输出: 无返回值. 出口时 p, l, c 指向下一个 Token 的首字符, 或文件末尾. */
-void skip_whitespace_comments(string_view s, int& p, int& l, int& c, Diagnostics& diags);
+void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags);
 
 ```
 
