@@ -27,9 +27,9 @@ enum class TokenKind {
     AndAnd, OrOr, Not,                          // && || !
     // 界符
     LParen, RParen, LBrace, RBrace, Semicolon, Comma,
-    // 输入结束. tokenize() 的结果总以一个 Eof 结尾, 但 -token 不输出它.
+    // 输入结束. tokenize_source_text() 的结果总以一个 Eof 结尾, 但 -token 不输出它.
     Eof,
-    // 词法错误 (非法字符), 只在 lexer 内部用, 不会出现在 tokenize() 的结果里.
+    // 词法错误 (非法字符), 只在 lexer 内部用, 不会出现在 tokenize_source_text() 的结果里.
     Error,
 };
 // clang-format on
@@ -37,14 +37,14 @@ enum class TokenKind {
 /* 一个词法单元. kind 决定其余字段是否有意义, 见各字段注释. */
 struct Token {
     TokenKind kind = TokenKind::Eof;
-    std::string lexeme;      // 源文本原样, 如 "main" "<=" "123"
-    SourceLoc loc;           // 第一个字符的位置
-    std::int64_t value = 0;  // 仅 IntConst 有意义; 是否越界由词法阶段检查
+    std::string lexeme;       // 源文本原样, 如 "main" "<=" "123"
+    SourceLocation location;  // 第一个字符的位置
+    std::int64_t value = 0;   // 仅 IntConst 有意义; 是否越界由词法阶段检查
 };
 
-/*  取 TokenKind 在 -token 输出"类型"一栏的文字. */
-inline std::string_view token_spelling(TokenKind k) {
-    switch (k) {
+/* 取 TokenKind 在 -token 输出"类型"一栏的文字. */
+inline std::string_view token_spelling(TokenKind kind) {
+    switch (kind) {
         case TokenKind::Ident: return "Ident";
         case TokenKind::IntConst: return "IntConst";
         case TokenKind::KwInt: return "'int'";
@@ -84,13 +84,13 @@ inline std::string_view token_spelling(TokenKind k) {
 }
 
 /* 拼出 -token 输出里的一行, 不带换行符. 结果形如 <序号>:<类型>:<内容>. */
-inline std::string format_token(std::size_t index, const Token& t) {
+inline std::string format_token(std::size_t index, const Token& token) {
     std::string line = std::to_string(index);
     line += ':';
-    line += token_spelling(t.kind);
+    line += token_spelling(token.kind);
     line += ':';
     line += '"';
-    line += t.lexeme;
+    line += token.lexeme;
     line += '"';
     return line;
 }

@@ -3,97 +3,129 @@
 #include "headers/lexer.h"
 using namespace std;
 
-inline void advance(string_view s, int& p, int& l, int& c) {
-    if (s[p] == '\n') {
-        l++;
-        c = 1;
-    } else c++;
-    p++;
+inline void advance_source_position(string_view source, int& position, int& line, int& column) {
+    if (source[position] == '\n') {
+        line++;
+        column = 1;
+    } else {
+        column++;
+    }
+    position++;
 }
 
-void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
-    int n = s.length();
-    while (p < n) {
-        char ch = s[p];
-        if (ch == ' ' || ch == '\t') {
-            p++;
-            c++;
-        } else if (ch == '\n') {
-            p++;
-            l++;
-            c = 1;
-        } else if (ch == '/' && p + 1 < n && s[p + 1] == '/') {
-            while (p < n && s[p] != '\n') { // 行注释: 一直读到换行符或文件末尾停下
-                p++;
-                c++;
+void skip_whitespace_and_comments(string_view source, int& position, int& line, int& column,
+                                  Diagnostics& diagnostics) {
+    const int source_length = source.length();
+    while (position < source_length) {
+        const char character = source[position];
+        if (character == ' ' || character == '\t') {
+            position++;
+            column++;
+        } else if (character == '\n') {
+            position++;
+            line++;
+            column = 1;
+        } else if (character == '/' && position + 1 < source_length &&
+                   source[position + 1] == '/') {
+            // 行注释: 一直读到换行符或文件末尾停下
+            while (position < source_length && source[position] != '\n') {
+                position++;
+                column++;
             }
-        } else if (ch == '/' && p + 1 < n && s[p + 1] == '*') {
-            SourceLoc st = {l, c};          // 块注释: 先记下起始坐标, 未闭合时报错要用
-            p += 2;
-            c += 2;          // "/*"
-            while (p < n && !(p + 1 < n && s[p] == '*' && s[p + 1] == '/')) {
-                if (s[p] == '\n') {
-                    l++;
-                    c = 1;
-                } else c++;
-                p++;
+        } else if (character == '/' && position + 1 < source_length &&
+                   source[position + 1] == '*') {
+            // 块注释: 先记下起始坐标, 未闭合时报错要用
+            const SourceLocation comment_start = {line, column};
+            position += 2;
+            column += 2;  // "/*"
+            while (position < source_length &&
+                   !(position + 1 < source_length && source[position] == '*' &&
+                     source[position + 1] == '/')) {
+                if (source[position] == '\n') {
+                    line++;
+                    column = 1;
+                } else {
+                    column++;
+                }
+                position++;
             }
-            if (p >= n) {
-                diags.error(st, "unterminated comment");
+            if (position >= source_length) {
+                diagnostics.report_error(comment_start, "unterminated comment");
                 return;
             }
-            p += 2;
-            c += 2;          // "*/"
+            position += 2;
+            column += 2;  // "*/"
         } else {
             return;
         }
     }
 }
 
-string scanIdentifier(string_view s, int& p, int& c) {
-    int st = p;
-    while (p < (int)s.length() && (std::isalpha((unsigned)(s[p])) || s[p] == '_' ||
-                                   std::isdigit((unsigned)(s[p])))) {
-        p++;
-        c++;
+string scan_identifier_lexeme(string_view source, int& position, int& column) {
+    const int token_start = position;
+    while (position < (int)source.length() &&
+           (std::isalpha((unsigned)(source[position])) || source[position] == '_' ||
+            std::isdigit((unsigned)(source[position])))) {
+        position++;
+        column++;
     }
-    return string(s.substr(st, p - st));
+    return string(source.substr(token_start, position - token_start));
 }
 
-string scanNum(string_view s, int& p, int& c) {
-    int st = p;
-    while (p < (int)s.length() && std::isdigit((unsigned)(s[p]))) {
-        p++;
-        c++;
+string scan_integer_literal(string_view source, int& position, int& column) {
+    const int token_start = position;
+    while (position < (int)source.length() && std::isdigit((unsigned)(source[position]))) {
+        position++;
+        column++;
     }
-    return string(s.substr(st, p - st));
+    return string(source.substr(token_start, position - token_start));
 }
 
-long long value(const string& x) {
-    long long v = 0;
-    for (char ch : x) {
-        v = v * 10 + (ch - '0');
-        if (v > 2147483648LL) return v;
+long long parse_integer_value(const string& digit_text) {
+    long long accumulated_value = 0;
+    for (char character : digit_text) {
+        accumulated_value = accumulated_value * 10 + (character - '0');
+        if (accumulated_value > 2147483648LL) {
+            return accumulated_value;
+        }
     }
-    return v;
+    return accumulated_value;
 }
 
-TokenKind keyword(const string& x) {
-    if (x == "int") return TokenKind::KwInt;
-    if (x == "void") return TokenKind::KwVoid;
-    if (x == "const") return TokenKind::KwConst;
-    if (x == "if") return TokenKind::KwIf;
-    if (x == "else") return TokenKind::KwElse;
-    if (x == "while") return TokenKind::KwWhile;
-    if (x == "break") return TokenKind::KwBreak;
-    if (x == "continue") return TokenKind::KwContinue;
-    if (x == "return") return TokenKind::KwReturn;
+TokenKind classify_keyword_token(const string& lexeme) {
+    if (lexeme == "int") {
+        return TokenKind::KwInt;
+    }
+    if (lexeme == "void") {
+        return TokenKind::KwVoid;
+    }
+    if (lexeme == "const") {
+        return TokenKind::KwConst;
+    }
+    if (lexeme == "if") {
+        return TokenKind::KwIf;
+    }
+    if (lexeme == "else") {
+        return TokenKind::KwElse;
+    }
+    if (lexeme == "while") {
+        return TokenKind::KwWhile;
+    }
+    if (lexeme == "break") {
+        return TokenKind::KwBreak;
+    }
+    if (lexeme == "continue") {
+        return TokenKind::KwContinue;
+    }
+    if (lexeme == "return") {
+        return TokenKind::KwReturn;
+    }
     return TokenKind::Ident;
 }
 
-int dfa_step(int st, char ch) {
-    if (st == 0) {
-        switch (ch) {
+int step_dfa_transition(int state, char character) {
+    if (state == 0) {
+        switch (character) {
             case '+': return 1;
             case '-': return 2;
             case '*': return 3;
@@ -114,141 +146,189 @@ int dfa_step(int st, char ch) {
         }
         return -1;
     }
-    if (st == 6 && ch == '=') return 7;
-    if (st == 8 && ch == '=') return 9;
-    if (st == 10 && ch == '=') return 11;
-    if (st == 12 && ch == '=') return 13;
-    if (st == 14 && ch == '&') return 15;
-    if (st == 16 && ch == '|') return 17;
+    if (state == 6 && character == '=') {
+        return 7;
+    }
+    if (state == 8 && character == '=') {
+        return 9;
+    }
+    if (state == 10 && character == '=') {
+        return 11;
+    }
+    if (state == 12 && character == '=') {
+        return 13;
+    }
+    if (state == 14 && character == '&') {
+        return 15;
+    }
+    if (state == 16 && character == '|') {
+        return 17;
+    }
     return -1;
 }
 
-/*  p 处一个完整字符的字节数. 首字节是合法的 UTF-8 前缀且后续字节齐全时返回序列长度,
+/*  position 处一个完整字符的字节数. 首字节是合法的 UTF-8 前缀且后续字节齐全时返回序列长度,
     否则返回 1, 让错误恢复只消费一个字节. */
-int char_length(string_view s, int p) {
-    unsigned char lead = (unsigned)(s[p]);
-    int len = 0;
-    if (lead < 0x80) return 1;
-    if ((lead & 0xE0) == 0xC0) len = 2;
-    else if ((lead & 0xF0) == 0xE0) len = 3;
-    else if ((lead & 0xF8) == 0xF0) len = 4;
-    else return 1;
-    if (p + len > (int)s.length()) return 1;
-    for (int i = 1; i < len; ++i) {
-        if (((unsigned)(s[p + i]) & 0xC0) != 0x80) return 1;
+int measure_character_byte_length(string_view source, int position) {
+    const unsigned char lead_byte = (unsigned)(source[position]);
+    int byte_length = 0;
+    if (lead_byte < 0x80) {
+        return 1;
     }
-    return len;
+    if ((lead_byte & 0xE0) == 0xC0) {
+        byte_length = 2;
+    } else if ((lead_byte & 0xF0) == 0xE0) {
+        byte_length = 3;
+    } else if ((lead_byte & 0xF8) == 0xF0) {
+        byte_length = 4;
+    } else {
+        return 1;
+    }
+    if (position + byte_length > (int)source.length()) {
+        return 1;
+    }
+    for (int index = 1; index < byte_length; ++index) {
+        if (((unsigned)(source[position + index]) & 0xC0) != 0x80) {
+            return 1;
+        }
+    }
+    return byte_length;
 }
 
 /*  非法字符在报错里的写法: 反斜杠写两次, 单引号改用双引号括起, 其余原样夹一对单引号. */
-string printchar(const string& ch) {
-    if (ch == "'") return "\"'\"";
-    if (ch == "\\") return "'\\\\'";
-    return "'" + ch + "'";
+string format_illegal_character(const string& character) {
+    if (character == "'") {
+        return "\"'\"";
+    }
+    if (character == "\\") {
+        return "'\\\\'";
+    }
+    return "'" + character + "'";
 }
 
-scan_res scanToken(string_view source, int p, int l, int c, Diagnostics& diags) {
-    // 跳过空白与注释; 若已到末尾, 下面的 p >= n 分支会返回 Eof.
-    skipsth(source, p, l, c, diags);
-    int n = source.length();
-    int start = p;
-    SourceLoc sl = {l, c};
-    Token tok;
-    tok.loc = sl;
-    if (p >= n) {
-        tok.kind = TokenKind::Eof;
-        return {tok, p, l, c};
+ScanResult scan_next_token(string_view source, int position, int line, int column,
+                           Diagnostics& diagnostics) {
+    // 跳过空白与注释; 若已到末尾, 下面的 position >= source_length 分支会返回 Eof.
+    skip_whitespace_and_comments(source, position, line, column, diagnostics);
+    const int source_length = source.length();
+    const int token_start = position;
+    const SourceLocation token_location = {line, column};
+    Token token;
+    token.location = token_location;
+
+    if (position >= source_length) {
+        token.kind = TokenKind::Eof;
+        return {token, position, line, column};
     }
 
     // 标识符: 首字符是字母或下划线, 后面可以跟数字.
-    char ch = source[p];
-    if (std::isalpha((unsigned)(ch)) || ch == '_') {
-        tok.lexeme = scanIdentifier(source, p, c);
-        tok.kind = keyword(tok.lexeme);
-        return {tok, p, l, c};
+    const char character = source[position];
+    if (std::isalpha((unsigned)(character)) || character == '_') {
+        token.lexeme = scan_identifier_lexeme(source, position, column);
+        token.kind = classify_keyword_token(token.lexeme);
+        return {token, position, line, column};
     }
 
-    if (std::isdigit((unsigned)(ch))) {
-        tok.lexeme = scanNum(source, p, c);
-        tok.kind = TokenKind::IntConst;
-        tok.value = value(tok.lexeme);
-        return {tok, p, l, c};
+    if (std::isdigit((unsigned)(character))) {
+        token.lexeme = scan_integer_literal(source, position, column);
+        token.kind = TokenKind::IntConst;
+        token.value = parse_integer_value(token.lexeme);
+        return {token, position, line, column};
     }
 
     // 运算符与界符: 跑 DFA, 记住最后一次接受的状态, 供最长匹配回退.
-    // 只有这里需要advance.
-    int st = 0;
-    bool acc = false;
-    int ast = 0, ap = 0, al = 0, ac = 0;
-    while (p < n && dfa_step(st, source[p]) != -1) {
-        st = dfa_step(st, source[p]);
-        advance(source, p, l, c);
-        if (dfa_kind[st] != TokenKind::Error) {
-            acc = true;
-            ast = st;
-            ap = p;
-            al = l;
-            ac = c;
+    // 只有这里需要 advance_source_position.
+    int current_state = 0;
+    bool has_accepted = false;
+    int accepted_state = 0;
+    int accepted_position = 0;
+    int accepted_line = 0;
+    int accepted_column = 0;
+    while (position < source_length) {
+        const int next_state = step_dfa_transition(current_state, source[position]);
+        if (next_state == -1) {
+            break;
+        }
+        current_state = next_state;
+        advance_source_position(source, position, line, column);
+        if (dfa_accepting_kinds[current_state] != TokenKind::Error) {
+            has_accepted = true;
+            accepted_state = current_state;
+            accepted_position = position;
+            accepted_line = line;
+            accepted_column = column;
         }
     }
-    if (acc) {
-        p = ap;
-        l = al;
-        c = ac;  // 回退到最后接受的位置
-        tok.kind = dfa_kind[ast];
-        tok.lexeme = string(source.substr(start, p - start));
-        return {tok, p, l, c};
+
+    if (has_accepted) {
+        position = accepted_position;
+        line = accepted_line;
+        column = accepted_column;  // 回退到最后接受的位置
+        token.kind = dfa_accepting_kinds[accepted_state];
+        token.lexeme = string(source.substr(token_start, position - token_start));
+        return {token, position, line, column};
     }
+
     // 非法字符: 报错后整字符消费掉, 否则外层会卡在原地反复报同一个字符.
-    int len = char_length(source, start);
-    diags.error(sl, "illegal character " + printchar(string(source.substr(start, len))));
-    p = start;
-    l = sl.line;
-    c = sl.column;
-    for (int i = 0; i < len; ++i) {
-        advance(source, p, l, c);
+    const int byte_length = measure_character_byte_length(source, token_start);
+    const string illegal_character_text = string(source.substr(token_start, byte_length));
+    const string illegal_character_message =
+        "illegal character " + format_illegal_character(illegal_character_text);
+    diagnostics.report_error(token_location, illegal_character_message);
+    position = token_start;
+    line = token_location.line;
+    column = token_location.column;
+    for (int index = 0; index < byte_length; ++index) {
+        advance_source_position(source, position, line, column);
     }
-    tok.kind = TokenKind::Error;
-    return {tok, p, l, c};
+    token.kind = TokenKind::Error;
+    return {token, position, line, column};
 }
 
-bool valid(TokenKind k) {
-    return k != TokenKind::Error;
+bool is_valid_token_kind(TokenKind kind) {
+    return kind != TokenKind::Error;
 }
 
-vector<Token> tokenize(string_view source, Diagnostics& diags) {
+vector<Token> tokenize_source_text(string_view source, Diagnostics& diagnostics) {
     // CRLF / CR 先统一成 LF
-    string src;
-    int s = source.length();
-    for (int i = 0; i < s; i++) {
-        if (source[i] == '\r') {
-            src += '\n';
-            if (i + 1 < s && source[i + 1] == '\n') i++;
-        } else src += source[i];
+    string normalized_source;
+    int source_length = source.length();
+    for (int index = 0; index < source_length; index++) {
+        if (source[index] == '\r') {
+            normalized_source += '\n';
+            if (index + 1 < source_length && source[index + 1] == '\n') {
+                index++;
+            }
+        } else {
+            normalized_source += source[index];
+        }
     }
-    source = src;
+    source = normalized_source;
 
-    // 反复调 scanToken 直到扫出 Eof.
-    int pos = 0, line = 1, col = 1;
-    vector<Token> t = {};
-    s = source.length();
-    while (pos < s) {
-        Token tok;
-        auto [to, p, l, c] = scanToken(source, pos, line, col, diags);
-        tok = to;
-        pos = p;
-        line = l;
-        col = c;
-        if (tok.kind == TokenKind::Eof) break;
-        if (valid(tok.kind)) {
-            t.push_back(tok);
+    // 反复调 scan_next_token 直到扫出 Eof.
+    int position = 0;
+    int line = 1;
+    int column = 1;
+    vector<Token> tokens = {};
+    source_length = source.length();
+    while (position < source_length) {
+        const ScanResult result = scan_next_token(source, position, line, column, diagnostics);
+        const Token& next_token = result.token;
+        position = result.position;
+        line = result.line;
+        column = result.column;
+        if (next_token.kind == TokenKind::Eof) {
+            break;
+        }
+        if (is_valid_token_kind(next_token.kind)) {
+            tokens.push_back(next_token);
         }
     }
 
     // 循环遇到 Eof 就跳出, 补一个 Eof 收尾, 让 parser 不需要判越界.
     Token eof;
     eof.kind = TokenKind::Eof;
-    eof.loc = {line, col};
-    t.push_back(eof);
-    return t;
+    eof.location = {line, column};
+    tokens.push_back(eof);
+    return tokens;
 }
