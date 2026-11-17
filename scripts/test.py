@@ -122,11 +122,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "示例：\n"
-            "  python3 tests/test.py                 依次跑三类\n"
-            "  python3 tests/test.py -token          只跑词法\n"
-            "  python3 tests/test.py -asm --no-opt   性能用例也关闭 -opt\n"
-            "  python3 tests/test.py -asm tests/codegen/functional\n"
-            "  python3 tests/test.py -token -v --keep\n"
+            "  python3 scripts/test.py                 依次跑三类\n"
+            "  python3 scripts/test.py -token          只跑词法\n"
+            "  python3 scripts/test.py -asm --no-opt   性能用例也关闭 -opt\n"
+            "  python3 scripts/test.py -asm tests/codegen/functional\n"
+            "  python3 scripts/test.py -token -v --keep\n"
             "\n"
             "退出码：0 全部通过，1 有失败用例，2 构建/配置/工具链错误。\n"
         ),
@@ -1163,7 +1163,7 @@ def render_log(
     failed = len(results) - passed
     lines = [
         f"# ToyC 编译器测试日志：{MODE_TITLES[mode]}",
-        "# 由 tests/test.py 生成，可随时删除或覆盖。",
+        "# 由 scripts/test.py 生成，可随时删除或覆盖。",
         "",
         f"时间：{datetime.datetime.now().astimezone().strftime('%Y-%m-%d %H:%M:%S %z')}",
         f"命令：{shlex.join([sys.executable, *sys.argv])}",

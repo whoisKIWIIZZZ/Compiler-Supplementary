@@ -78,10 +78,10 @@ cmake --build build -j2
 ## 测试与验证范围
 
 ```sh
-python3 tests/test.py -token
-python3 tests/test.py -ast
+python3 scripts/test.py -token
+python3 scripts/test.py -ast
 # 指定外部课程用例目录时，替换为实际路径：
-python3 tests/test.py -ast /path/to/cases20261110/syntax
+python3 scripts/test.py -ast /path/to/cases20261110/syntax
 ```
 
 语法与语义用例存放于 `tests/syntax/`，每个 `.c` 配对 `.check-ast`。
