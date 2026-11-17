@@ -67,13 +67,13 @@ TokenKind classify_keyword_token(const string& x);
      10 <  11 <= 12 >  13 >=
      14 &(不接受)  15 &&  16 |(不接受)  17 ||
      18 (  19 )  20 {  21 }  22 ;  23 , */
-inline constexpr TokKind dfa_accepting_kinds[24] = {
-    TokKind::Error,  TokKind::Plus,    TokKind::Minus,     TokKind::Star,
-    TokKind::Slash,  TokKind::Percent, TokKind::Assign,    TokKind::Eq,
-    TokKind::Not,    TokKind::Ne,      TokKind::Lt,        TokKind::Le,
-    TokKind::Gt,     TokKind::Ge,      TokKind::Error,     TokKind::AndAnd,
-    TokKind::Error,  TokKind::OrOr,    TokKind::LParen,    TokKind::RParen,
-    TokKind::LBrace, TokKind::RBrace,  TokKind::Semicolon, TokKind::Comma,
+inline constexpr TokenKind dfa_accepting_kinds[24] = {
+    TokenKind::Error,  TokenKind::Plus,    TokenKind::Minus,     TokenKind::Star,
+    TokenKind::Slash,  TokenKind::Percent, TokenKind::Assign,    TokenKind::Eq,
+    TokenKind::Not,    TokenKind::Ne,      TokenKind::Lt,        TokenKind::Le,
+    TokenKind::Gt,     TokenKind::Ge,      TokenKind::Error,     TokenKind::AndAnd,
+    TokenKind::Error,  TokenKind::OrOr,    TokenKind::LParen,    TokenKind::RParen,
+    TokenKind::LBrace, TokenKind::RBrace,  TokenKind::Semicolon, TokenKind::Comma,
 };
 
 /*  DFA 的一步转移, 状态编号与接受状态见上面的 dfa_accepting_kinds.

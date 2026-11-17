@@ -116,11 +116,11 @@ int run_compiler_driver(int argc, char** argv) {
 
     // 调试模式: 语法有错说明树不完整, 只报诊断; 无错时把整棵树连同各节点字段打印出来.
     if (mode == Mode::DumpAst) {
-        if (diagnostics.has_errors()) {
-            diagnostics.print_human_readable(cerr);
+        if (diags.has_errors()) {
+            diags.print_human_readable(cerr);
             return 1;
         }
-        dump_syntax_tree(compilation_unit, cout);
+        dump_syntax_tree(unit, cout);
         return 0;
     }
 

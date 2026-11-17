@@ -14,7 +14,7 @@
 
 /* 词法单元的种类. 每个关键字、运算符、界符各占一个取值, 不按类别归并. */
 // clang-format off
-enum class TokKind {
+enum class TokenKind {
     // 标识符 / 常量
     Ident,
     IntConst,
@@ -36,7 +36,7 @@ enum class TokKind {
 
 /* 一个词法单元. kind 决定其余字段是否有意义, 见各字段注释. */
 struct Token {
-    TokKind kind = TokKind::Eof;
+    TokenKind kind = TokenKind::Eof;
     std::string lexeme;       // 源文本原样, 如 "main" "<=" "123"
     SourceLocation loc;  // 第一个字符的位置
     std::int64_t value = 0;   // 仅 IntConst 有意义; 是否越界由词法阶段检查
