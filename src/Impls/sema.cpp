@@ -50,10 +50,12 @@ class SemanticChecker {
 
 SemanticChecker::SemanticChecker(Diagnostics& diagnostics) : diagnostics_(diagnostics) {}
 
+//报错.我们多次利用insert的.second特性来保证报错唯一
 void SemanticChecker::error(SourceLoc location, const std::string& message) {
     if (reported_lines_.insert(location.line).second) diagnostics_.error(location, message);
 }
 
+//查找作用域
 Symbol* SemanticChecker::lookup(const std::string& name) {
     for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
         auto found = scope->find(name);
@@ -63,15 +65,15 @@ Symbol* SemanticChecker::lookup(const std::string& name) {
 }
 
 bool SemanticChecker::declare(const std::string& name, const Symbol& symbol) {
-    if (scopes_.back().emplace(name, symbol).second) return true;
+    if (scopes_.back().emplace(name, symbol).second) return true;//对unorderedmap的emplace操作会返回pair<iterator, bool>
     error(symbol.location, "duplicate declaration: " + name);
     return false;
 }
 
 /* 按源码顺序登记函数, 当前签名先于函数体入表, 因而允许自身递归. */
 void SemanticChecker::check(CompUnit* unit) {
-    scopes_.emplace_back();
-    declare("getint", {true, false, Type::INT, 0, {}, {}});
+    scopes_.emplace_back();//创建一个新的hash table来建立作用域
+    declare("getint", {true, false, Type::INT, 0, {}, {}});//[func,const,type,params,loc,val]
     declare("putint", {true, false, Type::VOID, 1, {}, {}});
     bool has_main = false;
     for (FuncDef* function : unit->funcs) {
@@ -189,7 +191,10 @@ ExpressionInfo SemanticChecker::expression(Expr* node) {
     return {ValueType::INT, value};
 }
 
-/* 顺序组合控制流出口, 不可达语句仍检查名称与类型, 但不贡献出口. */
+/* enter_scope在一个block里还有{}包裹的语句里才为真,目的是多开一个独立的作用域. 
+int f(int x) { { int x = 1; return x; } }
+*/
+
 int SemanticChecker::block(Stmt* node, bool enter_scope) {
     if (enter_scope) scopes_.emplace_back();
     int exits = NEXT;
@@ -214,19 +219,19 @@ int SemanticChecker::statement(Stmt* node) {
         case StmtKind::BLOCK: return block(node, true);
         case StmtKind::EMPTY: return NEXT;
         case StmtKind::EXPR: expression(node->expr); return NEXT;
-        case StmtKind::DECL: {
+        case StmtKind::DECL: {// int x [= 1];
             bool inserted =
                 declare(node->name, {false, node->is_const, Type::INT, 0, node->loc, {}});
             if (node->is_const && !node->expr) error(node->loc, "const requires initializer");
             if (node->expr) {
-                ExpressionInfo info = require_integer(node->expr);
+                ExpressionInfo info = require_integer(node->expr);//递归一遍,防止诸如 int x = (1+2);
                 if (inserted && node->is_const && info.type == ValueType::INT) {
                     scopes_.back().at(node->name).value = info.constant;
                 }
             }
             return NEXT;
         }
-        case StmtKind::ASSIGN: {
+        case StmtKind::ASSIGN: {//x = x+2;
             Symbol* symbol = lookup(node->name);
             if (!symbol || symbol->function) error(node->loc, "invalid assignment target");
             else if (symbol->constant) error(node->loc, "assignment to constant");
