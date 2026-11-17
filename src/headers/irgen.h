@@ -1,4 +1,4 @@
-// 第三部分 · AST -> LLVM IR.   输入 ast.h 的 CompUnit, 输出 ir.h 的 Module.
+// 第三部分 · AST -> LLVM IR.   输入 ast.h 的 Unit, 输出 ir.h 的 Module.
 //
 // 照网页第三部分的算法 2~8 实现 (Impls/irgen.cpp 里已按算法名留好了函数):
 //   * 先 declare 外部函数:  declare i32 @getint()   declare void @putint(i32)
@@ -17,4 +17,4 @@
 #include "ast.h"
 #include "ir.h"
 
-Module* generate_ir(CompUnit* unit);
+Module* generate_ir(Unit* unit);
