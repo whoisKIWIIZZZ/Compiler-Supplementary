@@ -46,16 +46,16 @@ PAGE = r"""<!doctype html>
 <title>ToyC 编译器前端</title>
 <style>
 :root {
-  color-scheme: dark;
-  --bg: #0e1117;
-  --panel: #161a23;
-  --panel-head: #1c2130;
-  --border: #2a3040;
-  --text: #d8deea;
-  --muted: #8b93a7;
-  --accent: #4c9aff;
-  --ok: #3fb950;
-  --err: #f85149;
+  color-scheme: light;
+  --bg: #f4f6fa;
+  --panel: #ffffff;
+  --panel-head: #eef2f8;
+  --border: #d9dfe8;
+  --text: #1f2630;
+  --muted: #5f6b7c;
+  --accent: #2563eb;
+  --ok: #15803d;
+  --err: #dc2626;
   --mono: "SFMono-Regular", "JetBrains Mono", "Cascadia Code", Consolas, monospace;
 }
 * { box-sizing: border-box; }
@@ -95,7 +95,6 @@ body {
   height: 9px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 12px var(--accent);
 }
 .modes {
   display: flex;
@@ -118,14 +117,14 @@ body {
   transition: background 0.12s ease, color 0.12s ease;
 }
 .modes label:hover span { color: var(--text); }
-.modes input:checked + span { background: #27324a; color: #fff; }
+.modes input:checked + span { background: var(--accent); color: #fff; }
 .modes input:focus-visible + span { outline: 2px solid var(--accent); }
 #compile {
   border: 0;
   border-radius: 8px;
   padding: 8px 20px;
   background: var(--accent);
-  color: #07111f;
+  color: #fff;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -197,7 +196,7 @@ pre:empty::before {
   content: attr(data-empty);
   color: var(--muted);
 }
-#stderr { color: #ffb4ad; }
+#stderr { color: #b91c1c; }
 .sr-only {
   position: absolute;
   width: 1px;
