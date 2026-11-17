@@ -12,15 +12,15 @@ enum class ValueType { INT, VOID, ERROR };
 
 struct ExpressionInfo {
     ValueType type = ValueType::INT;
-    std::optional<std::int64_t> constant;
+    std::optional<std::int64_t> constant_value;
 };
 
 struct Symbol {
-    bool function = false;
-    bool constant = false;
+    bool is_function = false;
+    bool is_constant = false;
     Type type = Type::INT;
     std::size_t parameter_count = 0;
-    SourceLoc location;
+    SourceLocation location;
     std::optional<std::int64_t> value;
 };
 
@@ -30,7 +30,7 @@ enum Flow { NEXT = 1, RETURN = 2, BREAK = 4, CONTINUE = 8 };
 class SemanticChecker {
   public:
     explicit SemanticChecker(Diagnostics& diagnostics);
-    void check(CompUnit* unit);
+    void check_compilation_unit(CompilationUnit* unit);
 
   private:
     Diagnostics& diagnostics_;
@@ -39,73 +39,105 @@ class SemanticChecker {
     Type return_type_ = Type::VOID;
     int loop_depth_ = 0;
 
-    void error(SourceLoc location, const std::string& message);
-    Symbol* lookup(const std::string& name);
-    bool declare(const std::string& name, const Symbol& symbol);
-    ExpressionInfo expression(Expr* node);
-    ExpressionInfo require_integer(Expr* node);
-    int statement(Stmt* node);
-    int block(Stmt* node, bool enter_scope);
+    void report_error_once(SourceLocation location, const std::string& message);
+    Symbol* lookup_symbol_in_scopes(const std::string& name);
+    bool declare_symbol_in_scope(const std::string& name, const Symbol& symbol);
+    ExpressionInfo check_expression(Expression* node);
+    ExpressionInfo require_integer_type(Expression* node);
+    int check_statement(Statement* node);
+    int check_statement_block(Statement* node, bool enter_scope);
 };
 
 SemanticChecker::SemanticChecker(Diagnostics& diagnostics) : diagnostics_(diagnostics) {}
 
-//报错.我们多次利用insert的.second特性来保证报错唯一
-void SemanticChecker::error(SourceLoc location, const std::string& message) {
-    if (reported_lines_.insert(location.line).second) diagnostics_.error(location, message);
+void SemanticChecker::report_error_once(SourceLocation location, const std::string& message) {
+    // 同一行只记一条报错, 避免后续连锁错误刷屏.
+    bool is_first_report = reported_lines_.insert(location.line).second;
+
+    if (is_first_report) {
+        diagnostics_.report_error(location, message);
+    }
 }
 
-//查找作用域
-Symbol* SemanticChecker::lookup(const std::string& name) {
+Symbol* SemanticChecker::lookup_symbol_in_scopes(const std::string& name) {
     for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
         auto found = scope->find(name);
-        if (found != scope->end()) return &found->second;
+
+        if (found != scope->end()) {
+            return &found->second;
+        }
     }
+
     return nullptr;
 }
 
-bool SemanticChecker::declare(const std::string& name, const Symbol& symbol) {
-    if (scopes_.back().emplace(name, symbol).second) return true;//对unorderedmap的emplace操作会返回pair<iterator, bool>
-    error(symbol.location, "duplicate declaration: " + name);
-    return false;
+bool SemanticChecker::declare_symbol_in_scope(const std::string& name, const Symbol& symbol) {
+    // 先拿到当前的作用域, 看看里面有没有这个名字.
+    auto& current_scope = scopes_.back();
+
+    if (current_scope.find(name) != current_scope.end()) {
+        // 找到了, 说明重复声明了.
+        report_error_once(symbol.location, "duplicate declaration: " + name);
+        return false;
+    }
+
+    // 没有找到, 说明是新变量, 那就插进去.
+    current_scope.insert({name, symbol});
+
+    return true;
 }
 
 /* 按源码顺序登记函数, 当前签名先于函数体入表, 因而允许自身递归. */
-void SemanticChecker::check(CompUnit* unit) {
-    scopes_.emplace_back();//创建一个新的hash table来建立作用域
-    declare("getint", {true, false, Type::INT, 0, {}, {}});//[func,const,type,params,loc,val]
-    declare("putint", {true, false, Type::VOID, 1, {}, {}});
+void SemanticChecker::check_compilation_unit(CompilationUnit* unit) {
+    scopes_.emplace_back();
+    declare_symbol_in_scope("getint", {true, false, Type::INT, 0, {}, {}});
+    declare_symbol_in_scope("putint", {true, false, Type::VOID, 1, {}, {}});
+
     bool has_main = false;
-    for (FuncDef* function : unit->funcs) {
-        declare(function->name,
-                {true, false, function->return_type, function->params.size(), function->loc, {}});
+    for (FunctionDefinition* function : unit->functions) {
+        declare_symbol_in_scope(function->name, {true,
+                                                 false,
+                                                 function->return_type,
+                                                 function->parameters.size(),
+                                                 function->location,
+                                                 {}});
+
         if (function->name == "main") {
             has_main = true;
-            if (function->return_type != Type::INT || !function->params.empty()) {
-                error(function->loc, "main must have signature int main()");
+            if (function->return_type != Type::INT || !function->parameters.empty()) {
+                report_error_once(function->location, "main must have signature int main()");
             }
         }
+
         scopes_.emplace_back();
-        for (const Param& parameter : function->params) {
-            declare(parameter.name, {false, false, Type::INT, 0, parameter.loc, {}});
+        for (const Parameter& parameter : function->parameters) {
+            declare_symbol_in_scope(parameter.name,
+                                    {false, false, Type::INT, 0, parameter.location, {}});
         }
+
         return_type_ = function->return_type;
         loop_depth_ = 0;
-        int exits = block(function->body, false);
+        int exits = check_statement_block(function->body, false);
         if (return_type_ == Type::INT && (exits & NEXT)) {
-            error(function->body->rbrace_loc, "int function may exit without returning a value");
+            report_error_once(function->body->right_brace_location,
+                              "int function may exit without returning a value");
         }
         scopes_.pop_back();
     }
-    if (!has_main) error(unit->end_loc, "missing main");
+
+    if (!has_main) {
+        report_error_once(unit->end_location, "missing main");
+    }
 }
 
-ExpressionInfo SemanticChecker::require_integer(Expr* node) {
-    ExpressionInfo result = expression(node);
+ExpressionInfo SemanticChecker::require_integer_type(Expression* node) {
+    ExpressionInfo result = check_expression(node);
+
     if (result.type == ValueType::VOID) {
-        error(node->loc, "void expression used as a value");
+        report_error_once(node->location, "void expression used as a value");
         result.type = ValueType::ERROR;
     }
+
     return result;
 }
 
@@ -117,92 +149,140 @@ ExpressionInfo SemanticChecker::require_integer(Expr* node) {
       · 遍历全部实参和操作数, 独立错误仍继续收集.
       · 仅传播可证明且在 int 范围内的常量, 宿主计算使用 64 位整数.
     输出: 类型和可选常量值; 错误时返回 ERROR. */
-ExpressionInfo SemanticChecker::expression(Expr* node) {
-    if (!node) return {ValueType::ERROR, {}};
-    if (node->kind == ExprKind::NUMBER) return {ValueType::INT, node->value};
-    if (node->kind == ExprKind::VARIABLE || node->kind == ExprKind::CALL) {
-        Symbol* symbol = lookup(node->name);
-        bool valid = symbol && symbol->function == (node->kind == ExprKind::CALL);
-        if (!valid) error(node->loc, "undeclared name or wrong symbol kind: " + node->name);
-        if (node->kind == ExprKind::VARIABLE) {
-            return valid ? ExpressionInfo{ValueType::INT, symbol->value}
-                         : ExpressionInfo{ValueType::ERROR, {}};
+ExpressionInfo SemanticChecker::check_expression(Expression* node) {
+    if (!node) {
+        return {ValueType::ERROR, {}};
+    }
+
+    if (node->kind == ExpressionKind::NUMBER) {
+        return {ValueType::INT, node->value};
+    }
+
+    if (node->kind == ExpressionKind::VARIABLE || node->kind == ExpressionKind::CALL) {
+        Symbol* symbol = lookup_symbol_in_scopes(node->name);
+        bool valid = symbol && symbol->is_function == (node->kind == ExpressionKind::CALL);
+
+        if (!valid) {
+            report_error_once(node->location,
+                              "undeclared name or wrong symbol kind: " + node->name);
         }
+
+        if (node->kind == ExpressionKind::VARIABLE) {
+            if (valid) {
+                return {ValueType::INT, symbol->value};
+            }
+            return {ValueType::ERROR, {}};
+        }
+
         bool arguments_valid = true;
-        for (Expr* argument : node->args) {
-            ExpressionInfo info = expression(argument);
-            if (info.type == ValueType::VOID) error(node->loc, "argument must have type int");
-            if (info.type != ValueType::INT) arguments_valid = false;
+        for (Expression* argument : node->arguments) {
+            ExpressionInfo argument_info = check_expression(argument);
+            if (argument_info.type == ValueType::VOID) {
+                report_error_once(node->location, "argument must have type int");
+            }
+            if (argument_info.type != ValueType::INT) {
+                arguments_valid = false;
+            }
         }
-        if (!valid) return {ValueType::ERROR, {}};
-        if (node->args.size() != symbol->parameter_count) {
-            error(node->loc, "wrong argument count");
+
+        if (!valid) {
+            return {ValueType::ERROR, {}};
+        }
+        if (node->arguments.size() != symbol->parameter_count) {
+            report_error_once(node->location, "wrong argument count");
             arguments_valid = false;
         }
-        if (!arguments_valid) return {ValueType::ERROR, {}};
-        return {symbol->type == Type::INT ? ValueType::INT : ValueType::VOID, {}};
-    }
-    ExpressionInfo left = require_integer(node->lhs);
-    if (node->kind == ExprKind::UNARY) {
-        if (left.constant) {
-            if (node->unary_op == UnaryOp::MINUS) *left.constant = -*left.constant;
-            if (node->unary_op == UnaryOp::NOT) *left.constant = !*left.constant;
+        if (!arguments_valid) {
+            return {ValueType::ERROR, {}};
         }
-        if (left.constant && (*left.constant < INT32_MIN || *left.constant > INT32_MAX)) {
-            left.constant.reset();
+        if (symbol->type == Type::INT) {
+            return {ValueType::INT, {}};
+        }
+        return {ValueType::VOID, {}};
+    }
+
+    ExpressionInfo left = require_integer_type(node->left_operand);
+    if (node->kind == ExpressionKind::UNARY) {
+        if (left.constant_value) {
+            if (node->unary_operator == UnaryOperator::MINUS) {
+                *left.constant_value = -*left.constant_value;
+            }
+            if (node->unary_operator == UnaryOperator::NOT) {
+                *left.constant_value = !*left.constant_value;
+            }
+        }
+        if (left.constant_value &&
+            (*left.constant_value < INT32_MIN || *left.constant_value > INT32_MAX)) {
+            left.constant_value.reset();
         }
         return left;
     }
-    ExpressionInfo right = require_integer(node->rhs);
+
+    ExpressionInfo right = require_integer_type(node->right_operand);
     if (left.type == ValueType::ERROR || right.type == ValueType::ERROR) {
         return {ValueType::ERROR, {}};
     }
-    if ((node->binary_op == BinaryOp::DIV || node->binary_op == BinaryOp::MOD) && right.constant &&
-        *right.constant == 0) {
-        error(node->loc, "constant division or remainder by zero");
+    if ((node->binary_operator == BinaryOperator::DIV ||
+         node->binary_operator == BinaryOperator::MOD) &&
+        right.constant_value && *right.constant_value == 0) {
+        report_error_once(node->location, "constant division or remainder by zero");
         return {ValueType::ERROR, {}};
     }
-    if (left.constant && node->binary_op == BinaryOp::AND && !*left.constant) {
+    if (left.constant_value && node->binary_operator == BinaryOperator::AND &&
+        !*left.constant_value) {
         return {ValueType::INT, 0};
     }
-    if (left.constant && node->binary_op == BinaryOp::OR && *left.constant) {
+    if (left.constant_value && node->binary_operator == BinaryOperator::OR &&
+        *left.constant_value) {
         return {ValueType::INT, 1};
     }
-    if (!left.constant || !right.constant) return {};
-    std::int64_t lhs = *left.constant;
-    std::int64_t rhs = *right.constant;
-    std::int64_t value = 0;
-    switch (node->binary_op) {
-        case BinaryOp::ADD: value = lhs + rhs; break;
-        case BinaryOp::SUB: value = lhs - rhs; break;
-        case BinaryOp::MUL: value = lhs * rhs; break;
-        case BinaryOp::DIV: value = lhs / rhs; break;
-        case BinaryOp::MOD: value = lhs % rhs; break;
-        case BinaryOp::LT: value = lhs < rhs; break;
-        case BinaryOp::GT: value = lhs > rhs; break;
-        case BinaryOp::LE: value = lhs <= rhs; break;
-        case BinaryOp::GE: value = lhs >= rhs; break;
-        case BinaryOp::EQ: value = lhs == rhs; break;
-        case BinaryOp::NE: value = lhs != rhs; break;
-        case BinaryOp::AND: value = lhs && rhs; break;
-        case BinaryOp::OR: value = lhs || rhs; break;
+    if (!left.constant_value || !right.constant_value) {
+        return {};
     }
-    if (value < INT32_MIN || value > INT32_MAX) return {};
+
+    std::int64_t left_value = *left.constant_value;
+    std::int64_t right_value = *right.constant_value;
+    std::int64_t value = 0;
+    switch (node->binary_operator) {
+        case BinaryOperator::ADD: value = left_value + right_value; break;
+        case BinaryOperator::SUB: value = left_value - right_value; break;
+        case BinaryOperator::MUL: value = left_value * right_value; break;
+        case BinaryOperator::DIV: value = left_value / right_value; break;
+        case BinaryOperator::MOD: value = left_value % right_value; break;
+        case BinaryOperator::LT: value = left_value < right_value; break;
+        case BinaryOperator::GT: value = left_value > right_value; break;
+        case BinaryOperator::LE: value = left_value <= right_value; break;
+        case BinaryOperator::GE: value = left_value >= right_value; break;
+        case BinaryOperator::EQ: value = left_value == right_value; break;
+        case BinaryOperator::NE: value = left_value != right_value; break;
+        case BinaryOperator::AND: value = left_value && right_value; break;
+        case BinaryOperator::OR: value = left_value || right_value; break;
+    }
+    if (value < INT32_MIN || value > INT32_MAX) {
+        return {};
+    }
     return {ValueType::INT, value};
 }
 
-/* enter_scope在一个block里还有{}包裹的语句里才为真,目的是多开一个独立的作用域. 
-int f(int x) { { int x = 1; return x; } }
-*/
-
-int SemanticChecker::block(Stmt* node, bool enter_scope) {
-    if (enter_scope) scopes_.emplace_back();
-    int exits = NEXT;
-    for (Stmt* child : node->stmts) {
-        int child_exits = statement(child);
-        if (exits & NEXT) exits = (exits & ~NEXT) | child_exits;
+/* enter_scope 仅在 block 内还有 {} 包裹的语句时为真, 目的是多开一个独立的作用域.
+   例如 int f(int x) { { int x = 1; return x; } }. */
+int SemanticChecker::check_statement_block(Statement* node, bool enter_scope) {
+    if (enter_scope) {
+        scopes_.emplace_back();
     }
-    if (enter_scope) scopes_.pop_back();
+
+    int exits = NEXT;
+    for (Statement* child : node->statements) {
+        int child_exits = check_statement(child);
+        if (exits & NEXT) {
+            exits = (exits & ~NEXT) | child_exits;
+        }
+    }
+
+    if (enter_scope) {
+        scopes_.pop_back();
+    }
+
     return exits;
 }
 
@@ -214,74 +294,116 @@ int SemanticChecker::block(Stmt* node, bool enter_scope) {
       · 分支合并可达出口, 可证明的条件只保留对应路径.
       · 循环消费自身的 break 与 continue, return 继续向函数传播.
     输出: NEXT、RETURN、BREAK、CONTINUE 的出口集合. */
-int SemanticChecker::statement(Stmt* node) {
+int SemanticChecker::check_statement(Statement* node) {
     switch (node->kind) {
-        case StmtKind::BLOCK: return block(node, true);
-        case StmtKind::EMPTY: return NEXT;
-        case StmtKind::EXPR: expression(node->expr); return NEXT;
-        case StmtKind::DECL: {// int x [= 1];
-            bool inserted =
-                declare(node->name, {false, node->is_const, Type::INT, 0, node->loc, {}});
-            if (node->is_const && !node->expr) error(node->loc, "const requires initializer");
-            if (node->expr) {
-                ExpressionInfo info = require_integer(node->expr);//递归一遍,防止诸如 int x = (1+2);
-                if (inserted && node->is_const && info.type == ValueType::INT) {
-                    scopes_.back().at(node->name).value = info.constant;
+        case StatementKind::BLOCK: return check_statement_block(node, true);
+        case StatementKind::EMPTY: return NEXT;
+        case StatementKind::EXPR: {
+            check_expression(node->expression);
+            return NEXT;
+        }
+        case StatementKind::DECL: {
+            // int x [= 1];
+            bool inserted = declare_symbol_in_scope(
+                node->name, {false, node->is_const, Type::INT, 0, node->location, {}});
+
+            if (node->is_const && !node->expression) {
+                report_error_once(node->location, "const requires initializer");
+            }
+
+            if (node->expression) {
+                // 递归检查初值表达式, 让 int x = 1 + 2; 这类写法也能折叠出常量.
+                ExpressionInfo initializer_info = require_integer_type(node->expression);
+                if (inserted && node->is_const && initializer_info.type == ValueType::INT) {
+                    scopes_.back().at(node->name).value = initializer_info.constant_value;
                 }
             }
+
             return NEXT;
         }
-        case StmtKind::ASSIGN: {//x = x+2;
-            Symbol* symbol = lookup(node->name);
-            if (!symbol || symbol->function) error(node->loc, "invalid assignment target");
-            else if (symbol->constant) error(node->loc, "assignment to constant");
-            require_integer(node->expr);
+        case StatementKind::ASSIGN: {
+            // x = x + 2;
+            Symbol* symbol = lookup_symbol_in_scopes(node->name);
+
+            if (!symbol || symbol->is_function) {
+                report_error_once(node->location, "invalid assignment target");
+            } else if (symbol->is_constant) {
+                report_error_once(node->location, "assignment to constant");
+            }
+
+            require_integer_type(node->expression);
             return NEXT;
         }
-        case StmtKind::RETURN:
+        case StatementKind::RETURN: {
             if (return_type_ == Type::VOID) {
-                if (node->expr) {
-                    expression(node->expr);
-                    error(node->loc, "void function cannot return a value");
+                if (node->expression) {
+                    check_expression(node->expression);
+                    report_error_once(node->location, "void function cannot return a value");
                 }
-            } else if (!node->expr) {
-                error(node->loc, "int function must return a value");
+            } else if (!node->expression) {
+                report_error_once(node->location, "int function must return a value");
             } else {
-                ExpressionInfo info = expression(node->expr);
-                if (info.type == ValueType::VOID) error(node->loc, "return type mismatch");
+                ExpressionInfo return_info = check_expression(node->expression);
+                if (return_info.type == ValueType::VOID) {
+                    report_error_once(node->location, "return type mismatch");
+                }
             }
             return RETURN;
-        case StmtKind::BREAK:
-        case StmtKind::CONTINUE:
+        }
+        case StatementKind::BREAK:
+        case StatementKind::CONTINUE: {
             if (!loop_depth_) {
-                error(node->loc, "loop jump outside while");
+                report_error_once(node->location, "loop jump outside while");
                 return NEXT;
             }
-            return node->kind == StmtKind::BREAK ? BREAK : CONTINUE;
-        case StmtKind::IF: {
-            ExpressionInfo condition = require_integer(node->cond);
-            int then_exits = statement(node->then_stmt);
-            int else_exits = node->else_stmt ? statement(node->else_stmt) : NEXT;
-            if (condition.constant) return *condition.constant ? then_exits : else_exits;
+            if (node->kind == StatementKind::BREAK) {
+                return BREAK;
+            }
+            return CONTINUE;
+        }
+        case StatementKind::IF: {
+            ExpressionInfo condition = require_integer_type(node->condition);
+            int then_exits = check_statement(node->then_branch);
+
+            int else_exits = NEXT;
+            if (node->else_branch) {
+                else_exits = check_statement(node->else_branch);
+            }
+
+            if (condition.constant_value) {
+                if (*condition.constant_value) {
+                    return then_exits;
+                }
+                return else_exits;
+            }
+
             return then_exits | else_exits;
         }
-        case StmtKind::WHILE: {
-            ExpressionInfo condition = require_integer(node->cond);
+        case StatementKind::WHILE: {
+            ExpressionInfo condition = require_integer_type(node->condition);
+
             ++loop_depth_;
-            int body_exits = statement(node->body);
+            int body_exits = check_statement(node->body);
             --loop_depth_;
-            if (condition.constant && !*condition.constant) return NEXT;
+
+            if (condition.constant_value && !*condition.constant_value) {
+                return NEXT;
+            }
+
             int exits = body_exits & RETURN;
-            if (!condition.constant || (body_exits & BREAK)) exits |= NEXT;
+            if (!condition.constant_value || (body_exits & BREAK)) {
+                exits |= NEXT;
+            }
             return exits;
         }
     }
+
     return NEXT;
 }
 
 }
 
-void check_semantics(CompUnit* unit, Diagnostics& diags) {
-    SemanticChecker checker(diags);
-    checker.check(unit);
+void check_program_semantics(CompilationUnit* unit, Diagnostics& diagnostics) {
+    SemanticChecker checker(diagnostics);
+    checker.check_compilation_unit(unit);
 }
