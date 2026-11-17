@@ -140,7 +140,7 @@ class Parser {
             error("Lack of function name");
         }
 
-        expect(TokenKind::LParen, "Lack of '('"); 
+        expect(TokenKind::LParen, "Lack of '('");
         if (!at(TokenKind::RParen)) parse_params(fn->params);
         expect(TokenKind::RParen, "Lack of ')'");
         fn->body = parse_block();
@@ -335,11 +335,11 @@ class Parser {
         if (!has_lparen) {
             if (at(TokenKind::LBrace)) {
                 stmt->body = parse_block();
-            } 
+            }
             //while (i>1 i++;
             //               ^
             //              pos
-            else { 
+            else {
                 sync();
                 stmt->body = new_stmt(StmtKind::EMPTY, cur().loc);
             }
@@ -645,7 +645,18 @@ CompUnit* parse(const vector<Token>& tokens, Diagnostics& diags) {
 }
 
 void dump(CompUnit* unit, ostream& out) {
-    (void)unit;
-    (void)out;
-    // TODO("dump (part 2, Impls/parser.cpp)");
+    if (!unit) {
+        out << "<null>\n";
+        return;
+    }
+
+    for (const FuncDef* fn : unit->funcs) {
+        out << "FuncDef(" << (fn->return_type == Type::VOID ? "void" : "int") << ' '
+            << fn->name << ")\n";
+        for (const Param& param : fn->params) {
+            indent(out, 2);
+            out << "Param(int " << param.name << ")\n";
+        }
+        dump_stmt(fn->body, out, 2);
+    }
 }
