@@ -9,15 +9,15 @@ enum class ValueType { INT, VOID, ERROR };
 
 struct ExpressionInfo {
     ValueType type = ValueType::INT;
-    optional<int> constant_value;
+    optional<int> constant;
 };
 
 struct Symbol {
-    bool is_function = false;
-    bool is_constant = false;
+    bool function = false;
+    bool constant = false;
     Type type = Type::INT;
     size_t parameter_count = 0;
-    SourceLocation location;
+    SourceLocation loc;
     optional<int> value;
 };
 
@@ -36,7 +36,7 @@ class SemaChecker {
     Type return_type_ = Type::VOID;
     int loop_depth_ = 0;
 
-    void error(SourceLocation location, const string& message);
+    void error(SourceLocation loc, const string& message);
     Symbol* lookup(const string& name);
     bool declare(const string& name, const Symbol& symbol);
     ExpressionInfo check_expression(Expression* node);
@@ -45,12 +45,10 @@ class SemaChecker {
     int check_statement_block(Statement* node, bool enter_scope);
 };
 SemaChecker::SemaChecker(Diagnostics& diagnostics) : diagnostics_(diagnostics) {}
-void SemaChecker::error(SourceLocation location, const string& message) {
+void SemaChecker::error(SourceLocation loc, const string& message) {
     // 同一行只记一条报错, 避免后续连锁错误刷屏.
-    bool is_first_report = reported_lines_.insert(location.line).second;
-
-    if (is_first_report) {
-        diagnostics_.report_error(location, message);
+    if (reported_lines_.insert(loc.line).second) {
+        diagnostics_.report_error(loc, message);
     }
 }
 
@@ -66,12 +64,12 @@ Symbol* SemaChecker::lookup(const string& name) {
 }
 
 bool SemaChecker::declare(const string& name, const Symbol& symbol) {
-    auto& current_scope = scopes_.back();
-    if (current_scope.find(name) != current_scope.end()) {//重复声明.
-        error(symbol.location, "duplicate declaration: " + name);
+    auto& scope = scopes_.back();
+    if (scope.find(name) != scope.end()) {//重复声明.
+        error(symbol.loc, "duplicate declaration: " + name);
         return false;
     }
-    current_scope.insert({name, symbol});
+    scope.insert({name, symbol});
     return true;
 }
 
@@ -82,33 +80,33 @@ void SemaChecker::check_unit(Unit* unit) {
     declare("putint", {true, false, Type::VOID, 1, {}, {}});//这里getint和putint是必要的,因为libctoy.a
 
     bool has_main = false;
-    for (Func* function : unit->functions) {
-        declare(function->name, {true,false,function->return_type,function->parameters.size(),function->location,{}});
+    for (Func* function : unit->funcs) {
+        declare(function->name,
+                {true, false, function->return_type, function->params.size(), function->loc, {}});
 
         if (function->name == "main") {
             has_main = true;
-            if (function->return_type != Type::INT || !function->parameters.empty()) {
-                error(function->location, "main must have signature int main()");
+            if (function->return_type != Type::INT || !function->params.empty()) {
+                error(function->loc, "main must have signature int main()");
             }
         }
 
         scopes_.emplace_back();
-        for (const Parameter& parameter : function->parameters) {
-            declare(parameter.name,{false, false, Type::INT, 0, parameter.location, {}});
+        for (const Parameter& parameter : function->params) {
+            declare(parameter.name, {false, false, Type::INT, 0, parameter.loc, {}});
         }
 
         return_type_ = function->return_type;
         loop_depth_ = 0;
         int exits = check_statement_block(function->body, false);
         if (return_type_ == Type::INT && (exits & NEXT)) {
-            error(function->body->right_brace_location,
-                              "int function may exit without returning a value");
+            error(function->body->rbrace_loc, "int function may exit without returning a value");
         }
         scopes_.pop_back();
     }
 
     if (!has_main) {
-        error(unit->end_location, "missing main");
+        error(unit->end_loc, "missing main");
     }
 }
 
@@ -116,7 +114,7 @@ ExpressionInfo SemaChecker::require_integer_type(Expression* node) {
     ExpressionInfo result = check_expression(node);
 
     if (result.type == ValueType::VOID) {
-        error(node->location, "void expression used as a value");
+        error(node->loc, "void expression used as a value");
         result.type = ValueType::ERROR;
     }
 
@@ -142,10 +140,10 @@ ExpressionInfo SemaChecker::check_expression(Expression* node) {
 
     if (node->kind == ExpressionKind::VARIABLE || node->kind == ExpressionKind::CALL) {
         Symbol* symbol = lookup(node->name);
-        bool valid = symbol && symbol->is_function == (node->kind == ExpressionKind::CALL);
+        bool valid = symbol && symbol->function == (node->kind == ExpressionKind::CALL);
 
         if (!valid) {
-            error(node->location,"undeclared name or wrong symbol kind: " + node->name);
+            error(node->loc, "undeclared name or wrong symbol kind: " + node->name);
         }
 
         if (node->kind == ExpressionKind::VARIABLE) {
@@ -156,12 +154,12 @@ ExpressionInfo SemaChecker::check_expression(Expression* node) {
         }
 
         bool arguments_valid = true;
-        for (Expression* argument : node->arguments) {
-            ExpressionInfo argument_info = check_expression(argument);
-            if (argument_info.type == ValueType::VOID) {
-                error(node->location, "argument must have type int");
+        for (Expression* argument : node->args) {
+            ExpressionInfo info = check_expression(argument);
+            if (info.type == ValueType::VOID) {
+                error(node->loc, "argument must have type int");
             }
-            if (argument_info.type != ValueType::INT) {
+            if (info.type != ValueType::INT) {
                 arguments_valid = false;
             }
         }
@@ -169,8 +167,8 @@ ExpressionInfo SemaChecker::check_expression(Expression* node) {
         if (!valid) {
             return {ValueType::ERROR, {}};
         }
-        if (node->arguments.size() != symbol->parameter_count) {
-            error(node->location, "wrong argument count");
+        if (node->args.size() != symbol->parameter_count) {
+            error(node->loc, "wrong argument count");
             arguments_valid = false;
         }
         if (!arguments_valid) {
@@ -182,62 +180,58 @@ ExpressionInfo SemaChecker::check_expression(Expression* node) {
         return {ValueType::VOID, {}};
     }
 
-    ExpressionInfo left = require_integer_type(node->left_operand);
+    ExpressionInfo left = require_integer_type(node->lhs);
     if (node->kind == ExpressionKind::UNARY) {
-        if (left.constant_value) {
-            if (node->unary_operator == UnaryOperator::MINUS) {
-                *left.constant_value = -*left.constant_value;
+        if (left.constant) {
+            if (node->unary_op == UnaryOperator::MINUS) {
+                *left.constant = -*left.constant;
             }
-            if (node->unary_operator == UnaryOperator::NOT) {
-                *left.constant_value = !*left.constant_value;
+            if (node->unary_op == UnaryOperator::NOT) {
+                *left.constant = !*left.constant;
             }
         }
-        if (left.constant_value &&
-            (*left.constant_value < INT32_MIN || *left.constant_value > INT32_MAX)) {
-            left.constant_value.reset();
+        if (left.constant && (*left.constant < INT32_MIN || *left.constant > INT32_MAX)) {
+            left.constant.reset();
         }
         return left;
     }
 
-    ExpressionInfo right = require_integer_type(node->right_operand);
+    ExpressionInfo right = require_integer_type(node->rhs);
     if (left.type == ValueType::ERROR || right.type == ValueType::ERROR) {
         return {ValueType::ERROR, {}};
     }
-    if ((node->binary_operator == BinaryOperator::DIV ||
-         node->binary_operator == BinaryOperator::MOD) &&
-        right.constant_value && *right.constant_value == 0) {
-        error(node->location, "constant division or remainder by zero");
+    if ((node->binary_op == BinaryOperator::DIV || node->binary_op == BinaryOperator::MOD) &&
+        right.constant && *right.constant == 0) {
+        error(node->loc, "constant division or remainder by zero");
         return {ValueType::ERROR, {}};
     }
-    if (left.constant_value && node->binary_operator == BinaryOperator::AND &&
-        !*left.constant_value) {
+    if (left.constant && node->binary_op == BinaryOperator::AND && !*left.constant) {
         return {ValueType::INT, 0};
     }
-    if (left.constant_value && node->binary_operator == BinaryOperator::OR &&
-        *left.constant_value) {
+    if (left.constant && node->binary_op == BinaryOperator::OR && *left.constant) {
         return {ValueType::INT, 1};
     }
-    if (!left.constant_value || !right.constant_value) {
+    if (!left.constant || !right.constant) {
         return {};
     }
 
-    int left_value = *left.constant_value;
-    int right_value = *right.constant_value;
+    int lhs = *left.constant;
+    int rhs = *right.constant;
     int value = 0;
-    switch (node->binary_operator) {
-        case BinaryOperator::ADD: value = left_value + right_value; break;
-        case BinaryOperator::SUB: value = left_value - right_value; break;
-        case BinaryOperator::MUL: value = left_value * right_value; break;
-        case BinaryOperator::DIV: value = left_value / right_value; break;
-        case BinaryOperator::MOD: value = left_value % right_value; break;
-        case BinaryOperator::LT: value = left_value < right_value; break;
-        case BinaryOperator::GT: value = left_value > right_value; break;
-        case BinaryOperator::LE: value = left_value <= right_value; break;
-        case BinaryOperator::GE: value = left_value >= right_value; break;
-        case BinaryOperator::EQ: value = left_value == right_value; break;
-        case BinaryOperator::NE: value = left_value != right_value; break;
-        case BinaryOperator::AND: value = left_value && right_value; break;
-        case BinaryOperator::OR: value = left_value || right_value; break;
+    switch (node->binary_op) {
+        case BinaryOperator::ADD: value = lhs + rhs; break;
+        case BinaryOperator::SUB: value = lhs - rhs; break;
+        case BinaryOperator::MUL: value = lhs * rhs; break;
+        case BinaryOperator::DIV: value = lhs / rhs; break;
+        case BinaryOperator::MOD: value = lhs % rhs; break;
+        case BinaryOperator::LT: value = lhs < rhs; break;
+        case BinaryOperator::GT: value = lhs > rhs; break;
+        case BinaryOperator::LE: value = lhs <= rhs; break;
+        case BinaryOperator::GE: value = lhs >= rhs; break;
+        case BinaryOperator::EQ: value = lhs == rhs; break;
+        case BinaryOperator::NE: value = lhs != rhs; break;
+        case BinaryOperator::AND: value = lhs && rhs; break;
+        case BinaryOperator::OR: value = lhs || rhs; break;
     }
     if (value < INT32_MIN || value > INT32_MAX) {
         return {};
@@ -253,7 +247,7 @@ int SemaChecker::check_statement_block(Statement* node, bool enter_scope) {
     }
 
     int exits = NEXT;
-    for (Statement* child : node->statements) {
+    for (Statement* child : node->stmts) {
         int child_exits = check_statement(child);
         if (exits & NEXT) {
             exits = (exits & ~NEXT) | child_exits;
@@ -280,23 +274,23 @@ int SemaChecker::check_statement(Statement* node) {
         case StatementKind::BLOCK: return check_statement_block(node, true);
         case StatementKind::EMPTY: return NEXT;
         case StatementKind::EXPR: {
-            check_expression(node->expression);
+            check_expression(node->expr);
             return NEXT;
         }
         case StatementKind::DECL: {
             // int x [= 1];
-            bool inserted = declare(
-                node->name, {false, node->is_const, Type::INT, 0, node->location, {}});
+            bool inserted =
+                declare(node->name, {false, node->is_const, Type::INT, 0, node->loc, {}});
 
-            if (node->is_const && !node->expression) {
-                error(node->location, "const requires initializer");
+            if (node->is_const && !node->expr) {
+                error(node->loc, "const requires initializer");
             }
 
-            if (node->expression) {
+            if (node->expr) {
                 // 递归检查初值表达式, 让 int x = 1 + 2; 这类写法也能折叠出常量.
-                ExpressionInfo initializer_info = require_integer_type(node->expression);
-                if (inserted && node->is_const && initializer_info.type == ValueType::INT) {
-                    scopes_.back().at(node->name).value = initializer_info.constant_value;
+                ExpressionInfo info = require_integer_type(node->expr);
+                if (inserted && node->is_const && info.type == ValueType::INT) {
+                    scopes_.back().at(node->name).value = info.constant;
                 }
             }
 
@@ -306,27 +300,27 @@ int SemaChecker::check_statement(Statement* node) {
             // x = x + 2;
             Symbol* symbol = lookup(node->name);
 
-            if (!symbol || symbol->is_function) {
-                error(node->location, "invalid assignment target");
-            } else if (symbol->is_constant) {
-                error(node->location, "assignment to constant");
+            if (!symbol || symbol->function) {
+                error(node->loc, "invalid assignment target");
+            } else if (symbol->constant) {
+                error(node->loc, "assignment to constant");
             }
 
-            require_integer_type(node->expression);
+            require_integer_type(node->expr);
             return NEXT;
         }
         case StatementKind::RETURN: {
             if (return_type_ == Type::VOID) {
-                if (node->expression) {
-                    check_expression(node->expression);
-                    error(node->location, "void function cannot return a value");
+                if (node->expr) {
+                    check_expression(node->expr);
+                    error(node->loc, "void function cannot return a value");
                 }
-            } else if (!node->expression) {
-                error(node->location, "int function must return a value");
+            } else if (!node->expr) {
+                error(node->loc, "int function must return a value");
             } else {
-                ExpressionInfo return_info = check_expression(node->expression);
-                if (return_info.type == ValueType::VOID) {
-                    error(node->location, "return type mismatch");
+                ExpressionInfo info = check_expression(node->expr);
+                if (info.type == ValueType::VOID) {
+                    error(node->loc, "return type mismatch");
                 }
             }
             return RETURN;
@@ -334,7 +328,7 @@ int SemaChecker::check_statement(Statement* node) {
         case StatementKind::BREAK:
         case StatementKind::CONTINUE: {
             if (!loop_depth_) {
-                error(node->location, "loop jump outside while");
+                error(node->loc, "loop jump outside while");
                 return NEXT;
             }
             if (node->kind == StatementKind::BREAK) {
@@ -343,16 +337,16 @@ int SemaChecker::check_statement(Statement* node) {
             return CONTINUE;
         }
         case StatementKind::IF: {
-            ExpressionInfo condition = require_integer_type(node->condition);
-            int then_exits = check_statement(node->then_branch);
+            ExpressionInfo condition = require_integer_type(node->cond);
+            int then_exits = check_statement(node->then_stmt);
 
             int else_exits = NEXT;
-            if (node->else_branch) {
-                else_exits = check_statement(node->else_branch);
+            if (node->else_stmt) {
+                else_exits = check_statement(node->else_stmt);
             }
 
-            if (condition.constant_value) {
-                if (*condition.constant_value) {
+            if (condition.constant) {
+                if (*condition.constant) {
                     return then_exits;
                 }
                 return else_exits;
@@ -361,18 +355,18 @@ int SemaChecker::check_statement(Statement* node) {
             return then_exits | else_exits;
         }
         case StatementKind::WHILE: {
-            ExpressionInfo condition = require_integer_type(node->condition);
+            ExpressionInfo condition = require_integer_type(node->cond);
 
             ++loop_depth_;
             int body_exits = check_statement(node->body);
             --loop_depth_;
 
-            if (condition.constant_value && !*condition.constant_value) {
+            if (condition.constant && !*condition.constant) {
                 return NEXT;
             }
 
             int exits = body_exits & RETURN;
-            if (!condition.constant_value || (body_exits & BREAK)) {
+            if (!condition.constant || (body_exits & BREAK)) {
                 exits |= NEXT;
             }
             return exits;
@@ -384,7 +378,7 @@ int SemaChecker::check_statement(Statement* node) {
 
 
 
-void check_program_semantics(Unit* unit, Diagnostics& diagnostics) {
-    SemaChecker checker(diagnostics);
+void check_program_semantics(Unit* unit, Diagnostics& diags) {
+    SemaChecker checker(diags);
     checker.check_unit(unit);
 }

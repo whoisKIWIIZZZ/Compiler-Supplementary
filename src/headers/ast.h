@@ -14,13 +14,13 @@
 
     设计约定:
     只有两种节点结构体 Expression 和 Statement, 用 kind 字段区分种类,
-    使用方用 switch (expression->kind) 分派.
+    使用方用 switch (expr->kind) 分派.
     每个节点只用到与它种类相关的字段, 其余字段保持默认值, 见各字段后面的注释.
     节点一律用 create_expression_node 与 create_statement_node 创建, 用裸指针相互连接.
     AST 在编译期间一直存在, 不需要释放.
-    括号与分号不进 AST, 但每个节点都记 location 供报错使用,
+    括号与分号不进 AST, 但每个节点都记 loc 供报错使用,
     取哪个 Token 见各种类后面的注释.
-    语法允许 `int a;` 省略初值, 此时 expression 为 nullptr; `const int` 一定有初值.
+    语法允许 `int a;` 省略初值, 此时 expr 为 nullptr; `const int` 一定有初值.
     赋值是语句不是表达式, 所以 Expression 里没有赋值.
     AST 不保存符号表信息: 语义分析是选做的, IR 生成自己维护作用域, 不依赖语义分析. */
 #pragma once
@@ -34,14 +34,14 @@ using namespace std;
 
 // ---------------------------------------------------------------- 表达式
 
-/* 表达式节点的种类. location 取哪个 Token 见每个取值后面的注释,
+/* 表达式节点的种类. loc 取哪个 Token 见每个取值后面的注释,
    字段用法见 struct Expression. */
 enum class ExpressionKind {
-    NUMBER,    // 整数常量. location 取常量 Token
-    VARIABLE,  // 变量引用. location 取名字 Token
-    UNARY,     // 一元运算 operator operand. location 取运算符 Token
-    BINARY,    // 二元运算 left operator right. location 取运算符 Token; 常量除零报这一行
-    CALL,      // 函数调用 name(arguments). location 取函数名 Token
+    NUMBER,    // 整数常量. loc 取常量 Token
+    VARIABLE,  // 变量引用. loc 取名字 Token
+    UNARY,     // 一元运算 op lhs. loc 取运算符 Token
+    BINARY,    // 二元运算 lhs op rhs. loc 取运算符 Token; 常量除零报这一行
+    CALL,      // 函数调用 name(args). loc 取函数名 Token
 };
 
 enum class UnaryOperator {
@@ -65,50 +65,50 @@ enum class BinaryOperator
 /* 表达式节点. kind 决定下面哪些字段有效. */
 struct Expression {
     ExpressionKind kind = ExpressionKind::NUMBER;
-    SourceLocation location;  // 报错位置
+    SourceLocation loc;  // 报错位置
 
     long long value = 0;               // NUMBER: 常量的值, 存正数, 负号由一元 MINUS 表示
     string name;                       // VARIABLE: 变量名; CALL: 被调函数名
-    UnaryOperator unary_operator = UnaryOperator::PLUS;     // UNARY
-    BinaryOperator binary_operator = BinaryOperator::ADD;   // BINARY
-    Expression* left_operand = nullptr;   // UNARY: 操作数; BINARY: 左操作数
-    Expression* right_operand = nullptr;  // BINARY: 右操作数
-    vector<Expression*> arguments;        // CALL: 实参, 源码顺序, IR 生成时从左到右求值
+    UnaryOperator unary_op = UnaryOperator::PLUS;     // UNARY
+    BinaryOperator binary_op = BinaryOperator::ADD;   // BINARY
+    Expression* lhs = nullptr;   // UNARY: 操作数; BINARY: 左操作数
+    Expression* rhs = nullptr;  // BINARY: 右操作数
+    vector<Expression*> args;        // CALL: 实参, 源码顺序, IR 生成时从左到右求值
 };
 
 // ---------------------------------------------------------------- 语句
 
-/* 语句节点的种类. location 取哪个 Token 见每个取值后面的注释,
+/* 语句节点的种类. loc 取哪个 Token 见每个取值后面的注释,
    字段用法见 struct Statement. */
 enum class StatementKind {
-    BLOCK,     // { ... }. location 取 '{'
-    EMPTY,     // 空语句 ;. location 取 ';'
-    EXPR,      // Expression ;. location 取表达式起点
-    ASSIGN,    // ID = Expression ;. location 取左侧名字 Token
-    DECL,      // [const] int ID [= Expression] ;. location 取变量名 Token
-    IF,        // if (condition) then [else]; else 归属最近的 if. location 取 'if'
-    WHILE,     // while (condition) body. location 取 'while'
-    BREAK,     // break ;. location 取 'break'
-    CONTINUE,  // continue ;. location 取 'continue'
-    RETURN,    // return [Expression] ;. location 取 'return'
+    BLOCK,     // { ... }. loc 取 '{'
+    EMPTY,     // 空语句 ;. loc 取 ';'
+    EXPR,      // Expression ;. loc 取表达式起点
+    ASSIGN,    // ID = Expression ;. loc 取左侧名字 Token
+    DECL,      // [const] int ID [= Expression] ;. loc 取变量名 Token
+    IF,        // if (cond) then [else]; else 归属最近的 if. loc 取 'if'
+    WHILE,     // while (cond) body. loc 取 'while'
+    BREAK,     // break ;. loc 取 'break'
+    CONTINUE,  // continue ;. loc 取 'continue'
+    RETURN,    // return [Expression] ;. loc 取 'return'
 };
 
 /* 语句节点. kind 决定下面哪些字段有效. */
 struct Statement {
     StatementKind kind = StatementKind::EMPTY;
-    SourceLocation location;  // 报错位置
+    SourceLocation loc;  // 报错位置
 
     // BLOCK: 块内语句, 源码顺序. 进入 BLOCK 开一个新作用域, 函数体最外层除外.
-    vector<Statement*> statements;
-    SourceLocation right_brace_location;  // BLOCK: '}' 的位置, "int 函数缺少返回" 报这一行
+    vector<Statement*> stmts;
+    SourceLocation rbrace_loc;  // BLOCK: '}' 的位置, "int 函数缺少返回" 报这一行
 
     string name;              // ASSIGN: 被赋值的变量; DECL: 声明的变量
     bool is_const = false;    // DECL: 是否 const int
     // DECL 与 RETURN 的表达式可以为空, 其余种类该字段必非空.
-    Expression* expression = nullptr;  // EXPR: 表达式; ASSIGN: 右值; DECL: 初值; RETURN: 返回值
-    Expression* condition = nullptr;   // IF / WHILE: 条件
-    Statement* then_branch = nullptr;  // IF: 条件为真时执行的分支
-    Statement* else_branch = nullptr;  // IF: 条件为假时的分支, 无 else 时为空
+    Expression* expr = nullptr;  // EXPR: 表达式; ASSIGN: 右值; DECL: 初值; RETURN: 返回值
+    Expression* cond = nullptr;   // IF / WHILE: 条件
+    Statement* then_stmt = nullptr;  // IF: 条件为真时执行的分支
+    Statement* else_stmt = nullptr;  // IF: 条件为假时的分支, 无 else 时为空
     Statement* body = nullptr;         // WHILE: 循环体
 };
 
@@ -122,28 +122,28 @@ enum class Type {
 
 struct Parameter {
     string name;
-    SourceLocation location;  // 形参名的位置
+    SourceLocation loc;  // 形参名的位置
 };
 
 struct Func {
     Type return_type = Type::INT;
     string name;
-    SourceLocation location;      // 函数名 Token
-    vector<Parameter> parameters; // 形参, 都是 int
+    SourceLocation loc;      // 函数名 Token
+    vector<Parameter> params; // 形参, 都是 int
     // 函数体, kind 一定是 BLOCK. 形参与函数体最外层语句共用同一个作用域,
     // 所以 `int f(int a) { int a = 1; }` 是重复声明.
     Statement* body = nullptr;
 };
 
 struct Unit {
-    vector<Func*> functions;  // 源码顺序, 至少一个
-    SourceLocation end_location;            // 文件末尾 Eof Token 的位置, "缺少 main" 报这一行
+    vector<Func*> funcs;  // 源码顺序, 至少一个
+    SourceLocation end_loc;            // 文件末尾 Eof Token 的位置, "缺少 main" 报这一行
 };
 
-/* 创建一个 kind 与 location 已填好、其余字段为默认值的表达式节点. */
-Expression* create_expression_node(ExpressionKind kind, SourceLocation location);
-/* 创建一个 kind 与 location 已填好、其余字段为默认值的语句节点. */
-Statement* create_statement_node(StatementKind kind, SourceLocation location);
+/* 创建一个 kind 与 loc 已填好、其余字段为默认值的表达式节点. */
+Expression* create_expression_node(ExpressionKind kind, SourceLocation loc);
+/* 创建一个 kind 与 loc 已填好、其余字段为默认值的语句节点. */
+Statement* create_statement_node(StatementKind kind, SourceLocation loc);
 
 /* 调试用: 把 AST 缩进打印出来. 不是评测输出, 写到哪里由调用方决定. */
 void dump_syntax_tree(Unit* unit, ostream& out);

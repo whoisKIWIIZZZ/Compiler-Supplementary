@@ -123,19 +123,21 @@ python3 tests/test.py -token -v --keep # 保留汇编与可执行文件
 
 | 目标对象                             | 命名形式                          | 示例                                                      |
 | ------------------------------------ | --------------------------------- | --------------------------------------------------------- |
-| 类型名（类、结构体、枚举、类型别名） | `PascalCase`                      | `Token`、`BasicBlock`、`SymbolTable`、`SemanticChecker`   |
-| 函数名、变量名、局部对象             | `snake_case`                      | `declare_symbol_in_scope`、`line_number`、`current_scope` |
-| 常量、宏、枚举常量                   | `UPPER_SNAKE_CASE`                | `MAX_TOKEN_LENGTH`、`DEFAULT_BUFFER_SIZE`                 |
+| 类型名（类、结构体、枚举、类型别名） | `PascalCase`                      | `Token`、`BasicBlock`、`Diagnostics`、`SemaChecker`       |
+| 函数名、变量名、局部对象             | `snake_case`                      | `parse_statement`、`line_number`、`scope`                 |
+| 常量、宏、枚举常量                   | `UPPER_SNAKE_CASE`                | `SEMA_ENABLED`、`MAX_TOKEN_LENGTH`                         |
 | 源文件与头文件                       | `snake_case.h` / `snake_case.cpp` | `token_stream.cpp`、`ast_node.h`                          |
 | 类与结构体的私有成员变量             | 结尾添加下划线 `snake_case_`      | `line_number_`、`source_buffer_`、`scopes_`               |
 
-命名须同时满足**完整性**与**自解释性**，宁可名称长一些，也禁止为了省字符而牺牲信息量：
+查找表等具名常量可用 `snake_case`，例如 `dfa_accepting_kinds`。
 
-- **使用完整英文单词**：避免自造或非通用缩写（例如使用 `lexeme` 而非 `lex`，使用 `current_line` 而非 `cur_line`，禁用 `skipsth`、`tmp`、`info` 等无明确含义的词）。
-- **类名须体现具体职责与领域实体**：避免使用 `Manager`、`Helper`、`Handler`、`Processor` 等空泛词汇（例如使用 `SemanticChecker`、`SymbolScope`、`AstTypeResolver`，而非 `Checker` 或 `ScopeHelper`）。
-- **函数名须组合 2～3 个（必要时可更多）小写英文单词**：以 `_` 连接，做到仅看函数名即可知道动作、操作对象或前置条件，不依赖跳转查看函数体：
-- 普通操作函数采用 `<动词>_<宾语>[_<限定>]` 结构（例如 `declare_symbol_in_scope`、`lookup_symbol_in_all_scopes`、`check_binary_expression_type`、`skip_whitespace_and_comments`，而非 `declare`、`lookup`、`check`、`skip`）。
-- 返回 `bool` 的判断函数统一以 `is_`、`has_`、`can_`、`should_` 开头（例如 `is_declared_in_current_scope`、`has_valid_return_statement`）。
+命名以可读性为准：函数名要见名知意，变量名保持简洁，不为了省字符牺牲关键信息，也不为了“完整”把短名强行拉长。
+
+- **函数名**：以 2～3 个完整英文单词为主，下划线一般 1 个，最多 2 个；做到仅看函数名即可知道动作、操作对象或前置条件。
+- **普通操作函数**采用 `<动词>_<宾语>[_<限定>]` 结构（例如 `parse_statement`、`scan_next_token`、`skip_whitespace_comments`，而非 `parse`、`scan`、`skip`）。
+- **返回 `bool` 的判断函数**统一以 `is_`、`has_`、`can_`、`should_` 开头（例如 `is_token_kind`、`has_errors`、`is_valid_token`）。
+- **变量名**：保持简洁，上下文清楚时允许 `i`、`p`、`l`、`c`、`s`、`n`、`ch`、`st`、`tok`、`loc`、`expr`、`stmt`、`lhs`、`rhs` 等短名；禁止 `tmp`、`res` 这类无信息缩写。
+- **类名须体现具体职责与领域实体**：避免使用 `Manager`、`Helper`、`Handler`、`Processor` 等空泛词汇（例如使用 `SemaChecker`、`SymbolScope`、`AstTypeResolver`，而非 `Checker` 或 `ScopeHelper`）。
 
 ### 代码格式与排版
 
@@ -155,7 +157,7 @@ python3 tests/test.py -token -v --keep # 保留汇编与可执行文件
 **反例（过于紧凑、依赖注释解释语法技巧）：**
 
 ```cpp
-bool SemanticChecker::declare(const std::string& name, const Symbol& symbol) {
+bool SemaChecker::declare(const std::string& name, const Symbol& symbol) {
     if (scopes_.back().emplace(name, symbol).second) return true;//对unorderedmap的emplace操作会返回pair<iterator, bool>
 
 ```
@@ -163,18 +165,17 @@ bool SemanticChecker::declare(const std::string& name, const Symbol& symbol) {
 **正例（命名清晰、分步拆解、留白与意图注释清楚）：**
 
 ```cpp
-bool SemanticChecker::declare_symbol_in_scope(const std::string& name,
-                                              const Symbol& symbol) {
+bool SemaChecker::declare(const std::string& name, const Symbol& symbol) {
     // 先拿到当前的作用域, 看看里面有没有这个名字.
-    auto& current_scope = scopes_.back();
+    auto& scope = scopes_.back();
 
-    if (current_scope.find(name) != current_scope.end()) {
+    if (scope.find(name) != scope.end()) {
         // 找到了, 说明重复声明了.
         return false;
     }
 
     // 没有找到, 说明是新变量, 那就插进去.
-    current_scope.insert({name, symbol});
+    scope.insert({name, symbol});
 
     return true;
 }

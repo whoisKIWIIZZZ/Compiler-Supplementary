@@ -123,7 +123,7 @@ string unique_name(Function* f, string hint);
 void add_operand(Value* inst, Value* v);
 void set_operand(Value* inst, int i, Value* v);
 // 把所有用到 from 的地方换成 to (mem2reg 用 load 的结果换成存进去的值, 就靠它)
-void replace_all_uses_with(Value* from, Value* to);
+void replace_uses(Value* from, Value* to);
 // 把指令从所在基本块删掉, 并从它操作数的 users 里去掉自己. 调用前应保证没人再用它.
 void erase_inst(Value* inst);
 

@@ -16,8 +16,7 @@ namespace {
 
 class Parser {
   public:
-    Parser(const vector<Token>& tokens, Diagnostics& diagnostics)
-        : tokens(tokens), diagnostics(diagnostics) {}
+    Parser(const vector<Token>& toks, Diagnostics& diags) : toks(toks), diags(diags) {}
 
     /*  解析整个编译单元
 
@@ -26,83 +25,82 @@ class Parser {
           · 当前是 int 或 void 时, 调 parse_function_definition 读一个函数定义, 追加进 functions.
           · 否则报 Lack of function definition, 再调 synchronize_function_boundary
             跳到下一个函数定义开头.
-          · 用 position_before 记下本轮起点; 一轮下来位置没前进就强推一个 Token, 避免死循环.
+          · 用 before 记下本轮起点; 一轮下来位置没前进就强推一个 Token, 避免死循环.
           · 一个函数定义都没读到且还没报过错时, 补报一条 Lack of function definition.
-          · 收尾把当前 Token 的位置写进 end_location, 供语义分析报缺少 main.
-        输出: 新建的 Unit. 有错也返回, 由调用方看 diagnostics 决定是否使用. */
+          · 收尾把当前 Token 的位置写进 end_loc, 供语义分析报缺少 main.
+        输出: 新建的 Unit. 有错也返回, 由调用方看 diags 决定是否使用. */
     Unit* parse_compilation_unit() {
         auto* unit = new Unit;
-        while (!is_current_token_kind(TokenKind::Eof)) {
-            size_t position_before = position;
-            if (is_current_token_kind(TokenKind::KwInt) ||
-                is_current_token_kind(TokenKind::KwVoid)) {
-                unit->functions.push_back(parse_function_definition());
+        while (!is_token_kind(TokenKind::Eof)) {
+            size_t before = pos;
+            if (is_token_kind(TokenKind::KwInt) || is_token_kind(TokenKind::KwVoid)) {
+                unit->funcs.push_back(parse_function_definition());
             } else {
-                report_current_token_error("Lack of function definition");
+                report_token_error("Lack of function definition");
                 synchronize_function_boundary();
             }
-            if (position == position_before && !is_current_token_kind(TokenKind::Eof)) {
+            if (pos == before && !is_token_kind(TokenKind::Eof)) {
                 consume_current_token();
             }
         }
 
-        if (unit->functions.empty() && !diagnostics.has_errors()) {
-            report_current_token_error("Lack of function definition");
+        if (unit->funcs.empty() && !diags.has_errors()) {
+            report_token_error("Lack of function definition");
         }
 
-        unit->end_location = current_token().location;
+        unit->end_loc = current_token().loc;
         return unit;
     }
 
   private:
-    const vector<Token>& tokens;
-    Diagnostics& diagnostics;
-    size_t position = 0;
+    const vector<Token>& toks;
+    Diagnostics& diags;
+    size_t pos = 0;
 
     const Token& current_token() const {
-        return tokens[position];
+        return toks[pos];
     }
 
-    const Token& peek_token(size_t offset = 0) const {
-        size_t index = position + offset;
-        if (index >= tokens.size()) {
-            index = tokens.size() - 1;
+    const Token& peek_token(size_t n = 0) const {
+        size_t i = pos + n;
+        if (i >= toks.size()) {
+            i = toks.size() - 1;
         }
-        return tokens[index];
+        return toks[i];
     }
 
-    bool is_current_token_kind(TokenKind kind) const {
+    bool is_token_kind(TokenKind kind) const {
         return current_token().kind == kind;
     }
 
     const Token& consume_current_token() {
-        const Token& token = current_token();
-        if (token.kind != TokenKind::Eof) {
-            ++position;
+        const Token& tok = current_token();
+        if (tok.kind != TokenKind::Eof) {
+            ++pos;
         }
-        return token;
+        return tok;
     }
 
-    bool consume_token_if_matches(TokenKind kind) {
-        if (!is_current_token_kind(kind)) {
+    bool match_token(TokenKind kind) {
+        if (!is_token_kind(kind)) {
             return false;
         }
         consume_current_token();
         return true;
     }
 
-    void report_current_token_error(const string& message) {
-        const Token& token = current_token();
-        diagnostics.report_error(token.location, message);
+    void report_token_error(const string& message) {
+        const Token& now = current_token();
+        diags.report_error(now.loc, message);
     }
 
     /*  期望当前 Token 是指定种类, 是就消费掉并返回 true.
         不是则记一条报错并返回 false, 不消费 Token, 要不要同步由调用方决定. */
     bool expect_token_kind(TokenKind kind, const string& message) {
-        if (consume_token_if_matches(kind)) {
+        if (match_token(kind)) {
             return true;
         }
-        report_current_token_error(message);
+        report_token_error(message);
         return false;
     }
 
@@ -110,33 +108,32 @@ class Parser {
         停在 ; 时顺手把分号消费掉, 让外层能接着解析下一条语句. */
     void synchronize_statement_boundary() {
         while (true) {
-            if (is_current_token_kind(TokenKind::Eof)) {
+            if (is_token_kind(TokenKind::Eof)) {
                 break;
             }
 
-            const bool at_boundary = is_current_token_kind(TokenKind::Semicolon) ||
-                                     is_current_token_kind(TokenKind::RBrace) ||
-                                     is_current_token_kind(TokenKind::KwIf) ||
-                                     is_current_token_kind(TokenKind::KwWhile) ||
-                                     is_current_token_kind(TokenKind::KwReturn);
+            const bool at_boundary =
+                is_token_kind(TokenKind::Semicolon) || is_token_kind(TokenKind::RBrace) ||
+                is_token_kind(TokenKind::KwIf) || is_token_kind(TokenKind::KwWhile) ||
+                is_token_kind(TokenKind::KwReturn);
             if (at_boundary) {
                 break;
             }
 
             consume_current_token();
         }
-        consume_token_if_matches(TokenKind::Semicolon);
+        match_token(TokenKind::Semicolon);
     }
 
     /*  顶层同步: 跳过 Token 直到 int、void 或 Eof, 即下一个函数定义的开头. */
     void synchronize_function_boundary() {
         while (true) {
-            if (is_current_token_kind(TokenKind::Eof)) {
+            if (is_token_kind(TokenKind::Eof)) {
                 break;
             }
 
-            const bool starts_int_function = is_current_token_kind(TokenKind::KwInt);
-            const bool starts_void_function = is_current_token_kind(TokenKind::KwVoid);
+            const bool starts_int_function = is_token_kind(TokenKind::KwInt);
+            const bool starts_void_function = is_token_kind(TokenKind::KwVoid);
             if (starts_int_function || starts_void_function) {
                 break;
             }
@@ -146,14 +143,14 @@ class Parser {
     }
 
     size_t count_reported_errors() const {
-        return diagnostics.get_all_diagnostics().size();
+        return diags.get_all_diagnostics().size();
     }
 
     /*  收尾一条语句: 期间没报过错就要一个分号, 缺分号报错后同步.
-        errors_before 是进这条语句前 diagnostics 里的报错条数, 用来判断本轮有没有报过错;
+        before 是进这条语句前 diags 里的报错条数, 用来判断本轮有没有报过错;
         已经报过错就直接同步, 不重复报缺少分号. */
-    void finish_statement_with_semicolon(size_t errors_before) {
-        if (count_reported_errors() > errors_before) {
+    void finish_statement(size_t before) {
+        if (count_reported_errors() > before) {
             // 已经报过错就直接同步
             synchronize_statement_boundary();
         } else if (!expect_token_kind(TokenKind::Semicolon, "Lack of ';'")) {
@@ -163,60 +160,57 @@ class Parser {
 
     /*  解析一个函数定义: 返回类型 名字 ( 形参表 ) 语句块.
         返回类型不是 int 或 void 时按 int 处理, 名字缺失时留空, 两种情况都记报错.
-        有错也返回一个 Func, 由调用方看 diagnostics 决定是否使用. */
+        有错也返回一个 Func, 由调用方看 diags 决定是否使用. */
     Func* parse_function_definition() {
-        const Token& type_token = consume_current_token();
-        auto* function = new Func;
-        function->return_type = (type_token.kind == TokenKind::KwVoid ? Type::VOID : Type::INT);
-        function->location = type_token.location;
+        const Token& type_tok = consume_current_token();
+        auto* fn = new Func;
+        fn->return_type = (type_tok.kind == TokenKind::KwVoid ? Type::VOID : Type::INT);
+        fn->loc = type_tok.loc;
 
-        if (is_current_token_kind(TokenKind::Ident)) {
-            const Token& name_token = consume_current_token();
-            function->name = name_token.lexeme;
-            function->location = name_token.location;
+        if (is_token_kind(TokenKind::Ident)) {
+            const Token& name = consume_current_token();
+            fn->name = name.lexeme;
+            fn->loc = name.loc;
         } else {
-            report_current_token_error("Lack of function name");
+            report_token_error("Lack of function name");
         }
 
         expect_token_kind(TokenKind::LParen, "Lack of '('");
-        if (!is_current_token_kind(TokenKind::RParen)) {
-            parse_parameter_list(function->parameters);
+        if (!is_token_kind(TokenKind::RParen)) {
+            parse_parameter_list(fn->params);
         }
         expect_token_kind(TokenKind::RParen, "Lack of ')'");
-        function->body = parse_statement_block();
-        return function;
+        fn->body = parse_statement_block();
+        return fn;
     }
 
-    /*  解析形参表并把每个形参追加到 parameters. 形参一律是 int 加名字, 逗号分隔.*/
-    void parse_parameter_list(vector<Parameter>& parameters) {
-        while (!is_current_token_kind(TokenKind::RParen) &&
-               !is_current_token_kind(TokenKind::LBrace) &&
-               !is_current_token_kind(TokenKind::Eof)) {
-            if (!is_current_token_kind(TokenKind::KwInt)) {
-                report_current_token_error("Lack of 'int'");
-                while (!is_current_token_kind(TokenKind::Comma) &&
-                       !is_current_token_kind(TokenKind::RParen) &&
-                       !is_current_token_kind(TokenKind::LBrace) &&
-                       !is_current_token_kind(TokenKind::Eof)) {
+    /*  解析形参表并把每个形参追加到 params. 形参一律是 int 加名字, 逗号分隔.*/
+    void parse_parameter_list(vector<Parameter>& params) {
+        while (!is_token_kind(TokenKind::RParen) && !is_token_kind(TokenKind::LBrace) &&
+               !is_token_kind(TokenKind::Eof)) {
+            if (!is_token_kind(TokenKind::KwInt)) {
+                report_token_error("Lack of 'int'");
+                while (!is_token_kind(TokenKind::Comma) && !is_token_kind(TokenKind::RParen) &&
+                       !is_token_kind(TokenKind::LBrace) && !is_token_kind(TokenKind::Eof)) {
                     consume_current_token();
                 }
-                if (!consume_token_if_matches(TokenKind::Comma)) {
+                if (!match_token(TokenKind::Comma)) {
                     break;
                 }
                 continue;
             }
 
             consume_current_token();
-            if (is_current_token_kind(TokenKind::Ident)) {
-                const Token& name_token = consume_current_token();
-                Parameter parameter;
-                parameter.name = name_token.lexeme;
-                parameter.location = name_token.location;
-                parameters.push_back(parameter);
+            if (is_token_kind(TokenKind::Ident)) {
+                const Token& name = consume_current_token();
+                Parameter param;
+                param.name = name.lexeme;
+                param.loc = name.loc;
+                params.push_back(param);
             } else {
-                report_current_token_error("Lack of parameter name");
+                report_token_error("Lack of parameter name");
             }
-            if (!consume_token_if_matches(TokenKind::Comma)) {
+            if (!match_token(TokenKind::Comma)) {
                 break;
             }
         }
@@ -224,142 +218,140 @@ class Parser {
 
     /*  解析一个语句块 { 语句* }, 返回 BLOCK 节点并记下 '}' 的位置.
         缺左花括号时报错并返回空块; 缺右花括号时报错, 用当前 Token 的位置填
-        right_brace_location. */
+        right_brace_loc. */
     Statement* parse_statement_block() {
-        if (!is_current_token_kind(TokenKind::LBrace)) {
-            report_current_token_error("Lack of '{'");
-            return create_statement_node(StatementKind::BLOCK, current_token().location);
+        if (!is_token_kind(TokenKind::LBrace)) {
+            report_token_error("Lack of '{'");
+            return create_statement_node(StatementKind::BLOCK, current_token().loc);
         }
 
         const Token& open = consume_current_token();
-        auto* block = create_statement_node(StatementKind::BLOCK, open.location);
-        while (!is_current_token_kind(TokenKind::RBrace) &&
-               !is_current_token_kind(TokenKind::Eof)) {
-            size_t position_before = position;
-            Statement* statement = parse_statement();
-            if (statement) {
-                block->statements.push_back(statement);
+        auto* block = create_statement_node(StatementKind::BLOCK, open.loc);
+        while (!is_token_kind(TokenKind::RBrace) && !is_token_kind(TokenKind::Eof)) {
+            size_t before = pos;
+            Statement* stmt = parse_statement();
+            if (stmt) {
+                block->stmts.push_back(stmt);
             }
-            if (position == position_before && !is_current_token_kind(TokenKind::Eof)) {
+            if (pos == before && !is_token_kind(TokenKind::Eof)) {
                 consume_current_token();
             }
         }
 
-        if (is_current_token_kind(TokenKind::RBrace)) {
-            block->right_brace_location = current_token().location;
+        if (is_token_kind(TokenKind::RBrace)) {
+            block->rbrace_loc = current_token().loc;
             consume_current_token();
         } else {
-            block->right_brace_location = current_token().location;
-            report_current_token_error("Lack of '}'");
+            block->rbrace_loc = current_token().loc;
+            report_token_error("Lack of '}'");
         }
         return block;
     }
 
     /*  解析一条语句, 按当前 Token 分派到对应子规则, 都不匹配时当表达式语句处理. */
     Statement* parse_statement() {
-        if (is_current_token_kind(TokenKind::LBrace)) {
+        if (is_token_kind(TokenKind::LBrace)) {
             return parse_statement_block();
         }
-        if (is_current_token_kind(TokenKind::Semicolon)) {
-            const Token& semicolon = consume_current_token();
-            return create_statement_node(StatementKind::EMPTY, semicolon.location);
+        if (is_token_kind(TokenKind::Semicolon)) {
+            const Token& semi = consume_current_token();
+            return create_statement_node(StatementKind::EMPTY, semi.loc);
         }
-        if (is_current_token_kind(TokenKind::KwInt) || is_current_token_kind(TokenKind::KwConst)) {
+        if (is_token_kind(TokenKind::KwInt) || is_token_kind(TokenKind::KwConst)) {
             return parse_variable_declaration();
         }
-        if (is_current_token_kind(TokenKind::KwIf)) {
+        if (is_token_kind(TokenKind::KwIf)) {
             return parse_if_statement();
         }
-        if (is_current_token_kind(TokenKind::KwWhile)) {
+        if (is_token_kind(TokenKind::KwWhile)) {
             return parse_while_statement();
         }
-        if (is_current_token_kind(TokenKind::KwBreak)) {
-            return parse_break_or_continue(StatementKind::BREAK);
+        if (is_token_kind(TokenKind::KwBreak)) {
+            return parse_loop_jump(StatementKind::BREAK);
         }
-        if (is_current_token_kind(TokenKind::KwContinue)) {
-            return parse_break_or_continue(StatementKind::CONTINUE);
+        if (is_token_kind(TokenKind::KwContinue)) {
+            return parse_loop_jump(StatementKind::CONTINUE);
         }
-        if (is_current_token_kind(TokenKind::KwReturn)) {
+        if (is_token_kind(TokenKind::KwReturn)) {
             return parse_return_statement();
         }
-        if (is_current_token_kind(TokenKind::KwElse)) {
+        if (is_token_kind(TokenKind::KwElse)) {
             // 多余的 else: 报错后把它后面那条语句解析完再丢掉, 否则花括号会配错对.
             const Token& keyword = consume_current_token();
-            diagnostics.report_error(keyword.location, "unexpected 'else'");
-            if (!is_current_token_kind(TokenKind::Semicolon) &&
-                !is_current_token_kind(TokenKind::RBrace) &&
-                !is_current_token_kind(TokenKind::Eof)) {
+            diags.report_error(keyword.loc, "unexpected 'else'");
+            if (!is_token_kind(TokenKind::Semicolon) && !is_token_kind(TokenKind::RBrace) &&
+                !is_token_kind(TokenKind::Eof)) {
                 parse_statement();
             }
-            return create_statement_node(StatementKind::EMPTY, keyword.location);
+            return create_statement_node(StatementKind::EMPTY, keyword.loc);
         }
-        if (is_current_token_kind(TokenKind::Ident) && peek_token(1).kind == TokenKind::Assign) {
+        if (is_token_kind(TokenKind::Ident) && peek_token(1).kind == TokenKind::Assign) {
             return parse_assignment_statement();
         }
         return parse_expression_statement();
     }
 
     /*  解析 break; 或 continue;, kind 指明是哪一种. 缺分号时报错并同步. */
-    Statement* parse_break_or_continue(StatementKind kind) {
+    Statement* parse_loop_jump(StatementKind kind) {
         const Token& keyword = consume_current_token();
-        auto* statement = create_statement_node(kind, keyword.location);
+        auto* stmt = create_statement_node(kind, keyword.loc);
         if (!expect_token_kind(TokenKind::Semicolon, "Lack of ';'")) {
             synchronize_statement_boundary();
         }
-        return statement;
+        return stmt;
     }
 
     /*  解析 return [表达式]; . 分号紧跟 return 时返回值为空, 对应 void 函数. */
     Statement* parse_return_statement() {
         const Token& keyword = consume_current_token();
-        auto* statement = create_statement_node(StatementKind::RETURN, keyword.location);
-        size_t errors_before = count_reported_errors();
-        if (!is_current_token_kind(TokenKind::Semicolon) &&
-            !is_current_token_kind(TokenKind::RBrace) && !is_current_token_kind(TokenKind::Eof)) {
-            statement->expression = parse_expression();
+        auto* stmt = create_statement_node(StatementKind::RETURN, keyword.loc);
+        size_t before = count_reported_errors();
+        if (!is_token_kind(TokenKind::Semicolon) && !is_token_kind(TokenKind::RBrace) &&
+            !is_token_kind(TokenKind::Eof)) {
+            stmt->expr = parse_expression();
         }
-        finish_statement_with_semicolon(errors_before);
-        return statement;
+        finish_statement(before);
+        return stmt;
     }
 
     /*  解析 [const] int 名字 [= 表达式]; . const 声明缺初值时报 Lack of '='. */
     Statement* parse_variable_declaration() {
-        size_t errors_before = count_reported_errors();
-        bool is_const = consume_token_if_matches(TokenKind::KwConst);
+        size_t before = count_reported_errors();
+        bool is_const = match_token(TokenKind::KwConst);
         expect_token_kind(TokenKind::KwInt, "Lack of 'int'");
 
-        SourceLocation location = current_token().location;
+        SourceLocation loc = current_token().loc;
         string name;
-        if (is_current_token_kind(TokenKind::Ident)) {
-            const Token& name_token = consume_current_token();
-            name = name_token.lexeme;
-            location = name_token.location;
+        if (is_token_kind(TokenKind::Ident)) {
+            const Token& name_tok = consume_current_token();
+            name = name_tok.lexeme;
+            loc = name_tok.loc;
         } else {
-            report_current_token_error("Lack of identifier");
+            report_token_error("Lack of identifier");
         }
 
-        auto* statement = create_statement_node(StatementKind::DECL, location);
-        statement->name = name;
-        statement->is_const = is_const;
-        if (consume_token_if_matches(TokenKind::Assign)) {
-            statement->expression = parse_expression();
+        auto* stmt = create_statement_node(StatementKind::DECL, loc);
+        stmt->name = name;
+        stmt->is_const = is_const;
+        if (match_token(TokenKind::Assign)) {
+            stmt->expr = parse_expression();
         } else if (is_const) {
-            report_current_token_error("Lack of '='");
+            report_token_error("Lack of '='");
         }
-        finish_statement_with_semicolon(errors_before);
-        return statement;
+        finish_statement(before);
+        return stmt;
     }
 
     /*  解析赋值语句 名字 = 表达式; . 调用方保证当前是标识符且下一个 Token 是 '='. */
     Statement* parse_assignment_statement() {
         const Token& name = consume_current_token();
         consume_current_token();
-        auto* statement = create_statement_node(StatementKind::ASSIGN, name.location);
-        statement->name = name.lexeme;
-        size_t errors_before = count_reported_errors();
-        statement->expression = parse_expression();
-        finish_statement_with_semicolon(errors_before);
-        return statement;
+        auto* stmt = create_statement_node(StatementKind::ASSIGN, name.loc);
+        stmt->name = name.lexeme;
+        size_t before = count_reported_errors();
+        stmt->expr = parse_expression();
+        finish_statement(before);
+        return stmt;
     }
 
     /*  解析 if ( 条件 ) 语句 [else 语句].
@@ -367,21 +359,20 @@ class Parser {
         else 就近归属, 由本函数先吃 then 再吃 else 保证. */
     Statement* parse_if_statement() {
         const Token& keyword = consume_current_token();
-        auto* statement = create_statement_node(StatementKind::IF, keyword.location);
-        bool parenthesis_found = expect_token_kind(TokenKind::LParen, "Lack of '('");
-        if (parenthesis_found && is_current_token_kind(TokenKind::RParen)) {
-            report_current_token_error("Lack of expression");
-        } else if (!is_current_token_kind(TokenKind::RParen) &&
-                   !is_current_token_kind(TokenKind::LBrace) &&
-                   !is_current_token_kind(TokenKind::Eof)) {
-            statement->condition = parse_expression();
+        auto* stmt = create_statement_node(StatementKind::IF, keyword.loc);
+        bool has_lparen = expect_token_kind(TokenKind::LParen, "Lack of '('");
+        if (has_lparen && is_token_kind(TokenKind::RParen)) {
+            report_token_error("Lack of expression");
+        } else if (!is_token_kind(TokenKind::RParen) && !is_token_kind(TokenKind::LBrace) &&
+                   !is_token_kind(TokenKind::Eof)) {
+            stmt->cond = parse_expression();
         }
         expect_token_kind(TokenKind::RParen, "Lack of ')'");
-        statement->then_branch = parse_statement();
-        if (consume_token_if_matches(TokenKind::KwElse)) {
-            statement->else_branch = parse_statement();
+        stmt->then_stmt = parse_statement();
+        if (match_token(TokenKind::KwElse)) {
+            stmt->else_stmt = parse_statement();
         }
-        return statement;
+        return stmt;
     }
 
     /*  解析 while ( 条件 ) 语句.
@@ -390,44 +381,42 @@ class Parser {
         恢复时只吃花括号块或同步到语句边界, 不把下一条语句当成循环体. */
     Statement* parse_while_statement() {
         const Token& keyword = consume_current_token();
-        auto* statement = create_statement_node(StatementKind::WHILE, keyword.location);
-        bool parenthesis_found = expect_token_kind(TokenKind::LParen, "Lack of '('");
-        if (parenthesis_found && is_current_token_kind(TokenKind::RParen)) {
-            report_current_token_error("Lack of expression");
-        } else if (!is_current_token_kind(TokenKind::RParen) &&
-                   !is_current_token_kind(TokenKind::LBrace) &&
-                   !is_current_token_kind(TokenKind::Eof)) {
-            statement->condition = parse_expression();
+        auto* stmt = create_statement_node(StatementKind::WHILE, keyword.loc);
+        bool has_lparen = expect_token_kind(TokenKind::LParen, "Lack of '('");
+        if (has_lparen && is_token_kind(TokenKind::RParen)) {
+            report_token_error("Lack of expression");
+        } else if (!is_token_kind(TokenKind::RParen) && !is_token_kind(TokenKind::LBrace) &&
+                   !is_token_kind(TokenKind::Eof)) {
+            stmt->cond = parse_expression();
         }
 
         // 左括号丢了, 右括号的位置无从判断; 不补报, 直接进入恢复流程.
-        if (parenthesis_found) {
+        if (has_lparen) {
             expect_token_kind(TokenKind::RParen, "Lack of ')'");
         }
 
-        if (!parenthesis_found) {
-            if (is_current_token_kind(TokenKind::LBrace)) {
-                statement->body = parse_statement_block();
+        if (!has_lparen) {
+            if (is_token_kind(TokenKind::LBrace)) {
+                stmt->body = parse_statement_block();
             } else {
                 // 缺右括号时同步到语句边界, 用空体占位, 避免吃掉下一条语句.
                 synchronize_statement_boundary();
-                statement->body =
-                    create_statement_node(StatementKind::EMPTY, current_token().location);
+                stmt->body = create_statement_node(StatementKind::EMPTY, current_token().loc);
             }
-            return statement;
+            return stmt;
         }
 
-        statement->body = parse_statement();
-        return statement;
+        stmt->body = parse_statement();
+        return stmt;
     }
 
     /*  解析表达式语句, 即分号前面一个表达式. */
     Statement* parse_expression_statement() {
-        auto* statement = create_statement_node(StatementKind::EXPR, current_token().location);
-        size_t errors_before = count_reported_errors();
-        statement->expression = parse_expression();
-        finish_statement_with_semicolon(errors_before);
-        return statement;
+        auto* stmt = create_statement_node(StatementKind::EXPR, current_token().loc);
+        size_t before = count_reported_errors();
+        stmt->expr = parse_expression();
+        finish_statement(before);
+        return stmt;
     }
 
     /*  解析表达式, 按优先级分层
@@ -448,118 +437,114 @@ class Parser {
     }
 
     Expression* parse_or_expression() {
-        Expression* left = parse_and_expression();
-        while (left && is_current_token_kind(TokenKind::OrOr)) {
-            const Token& operator_token = consume_current_token();
-            Expression* right = parse_and_expression();
-            if (!right) {
+        Expression* lhs = parse_and_expression();
+        while (lhs && is_token_kind(TokenKind::OrOr)) {
+            const Token& tok = consume_current_token();
+            Expression* rhs = parse_and_expression();
+            if (!rhs) {
                 break;
             }
-            left =
-                build_binary_expression(BinaryOperator::OR, operator_token.location, left, right);
+            lhs = build_binary_expression(BinaryOperator::OR, tok.loc, lhs, rhs);
         }
-        return left;
+        return lhs;
     }
 
     Expression* parse_and_expression() {
-        Expression* left = parse_relation_expression();
-        while (left && is_current_token_kind(TokenKind::AndAnd)) {
-            const Token& operator_token = consume_current_token();
-            Expression* right = parse_relation_expression();
-            if (!right) {
+        Expression* lhs = parse_relation_expression();
+        while (lhs && is_token_kind(TokenKind::AndAnd)) {
+            const Token& tok = consume_current_token();
+            Expression* rhs = parse_relation_expression();
+            if (!rhs) {
                 break;
             }
-            left =
-                build_binary_expression(BinaryOperator::AND, operator_token.location, left, right);
+            lhs = build_binary_expression(BinaryOperator::AND, tok.loc, lhs, rhs);
         }
-        return left;
+        return lhs;
     }
 
     Expression* parse_relation_expression() {
-        Expression* left = parse_additive_expression();
-        while (left) {
-            BinaryOperator binary_operator;
+        Expression* lhs = parse_additive_expression();
+        while (lhs) {
+            BinaryOperator op;
             switch (current_token().kind) {
-                case TokenKind::Lt: binary_operator = BinaryOperator::LT; break;
-                case TokenKind::Gt: binary_operator = BinaryOperator::GT; break;
-                case TokenKind::Le: binary_operator = BinaryOperator::LE; break;
-                case TokenKind::Ge: binary_operator = BinaryOperator::GE; break;
-                case TokenKind::Eq: binary_operator = BinaryOperator::EQ; break;
-                case TokenKind::Ne: binary_operator = BinaryOperator::NE; break;
-                default: return left;
+                case TokenKind::Lt: op = BinaryOperator::LT; break;
+                case TokenKind::Gt: op = BinaryOperator::GT; break;
+                case TokenKind::Le: op = BinaryOperator::LE; break;
+                case TokenKind::Ge: op = BinaryOperator::GE; break;
+                case TokenKind::Eq: op = BinaryOperator::EQ; break;
+                case TokenKind::Ne: op = BinaryOperator::NE; break;
+                default: return lhs;
             }
-            const Token& operator_token = consume_current_token();
-            Expression* right = parse_additive_expression();
-            if (!right) {
+            const Token& tok = consume_current_token();
+            Expression* rhs = parse_additive_expression();
+            if (!rhs) {
                 break;
             }
-            left = build_binary_expression(binary_operator, operator_token.location, left, right);
+            lhs = build_binary_expression(op, tok.loc, lhs, rhs);
         }
-        return left;
+        return lhs;
     }
 
     Expression* parse_additive_expression() {
-        Expression* left = parse_multiplicative_expression();
-        while (left && (is_current_token_kind(TokenKind::Plus) ||
-                        is_current_token_kind(TokenKind::Minus))) {
-            const Token& operator_token = consume_current_token();
-            BinaryOperator binary_operator =
-                operator_token.kind == TokenKind::Plus ? BinaryOperator::ADD : BinaryOperator::SUB;
-            Expression* right = parse_multiplicative_expression();
-            if (!right) {
+        Expression* lhs = parse_multiplicative_expression();
+        while (lhs && (is_token_kind(TokenKind::Plus) || is_token_kind(TokenKind::Minus))) {
+            const Token& tok = consume_current_token();
+            BinaryOperator binary_op =
+                tok.kind == TokenKind::Plus ? BinaryOperator::ADD : BinaryOperator::SUB;
+            Expression* rhs = parse_multiplicative_expression();
+            if (!rhs) {
                 break;
             }
-            left = build_binary_expression(binary_operator, operator_token.location, left, right);
+            lhs = build_binary_expression(binary_op, tok.loc, lhs, rhs);
         }
-        return left;
+        return lhs;
     }
 
     bool is_multiplicative_operator() const {
-        const bool is_star = is_current_token_kind(TokenKind::Star);
-        const bool is_slash = is_current_token_kind(TokenKind::Slash);
-        const bool is_percent = is_current_token_kind(TokenKind::Percent);
+        const bool is_star = is_token_kind(TokenKind::Star);
+        const bool is_slash = is_token_kind(TokenKind::Slash);
+        const bool is_percent = is_token_kind(TokenKind::Percent);
         return is_star || is_slash || is_percent;
     }
 
     Expression* parse_multiplicative_expression() {
-        Expression* left = parse_unary_expression();
-        while (left && is_multiplicative_operator()) {
-            const Token& operator_token = consume_current_token();
-            BinaryOperator binary_operator = BinaryOperator::MUL;
-            if (operator_token.kind == TokenKind::Slash) {
-                binary_operator = BinaryOperator::DIV;
+        Expression* lhs = parse_unary_expression();
+        while (lhs && is_multiplicative_operator()) {
+            const Token& tok = consume_current_token();
+            BinaryOperator binary_op = BinaryOperator::MUL;
+            if (tok.kind == TokenKind::Slash) {
+                binary_op = BinaryOperator::DIV;
             }
-            if (operator_token.kind == TokenKind::Percent) {
-                binary_operator = BinaryOperator::MOD;
+            if (tok.kind == TokenKind::Percent) {
+                binary_op = BinaryOperator::MOD;
             }
-            Expression* right = parse_unary_expression();
-            if (!right) {
+            Expression* rhs = parse_unary_expression();
+            if (!rhs) {
                 break;
             }
-            left = build_binary_expression(binary_operator, operator_token.location, left, right);
+            lhs = build_binary_expression(binary_op, tok.loc, lhs, rhs);
         }
-        return left;
+        return lhs;
     }
 
     Expression* parse_unary_expression() {
-        if (is_current_token_kind(TokenKind::Plus) || is_current_token_kind(TokenKind::Minus) ||
-            is_current_token_kind(TokenKind::Not)) {
-            const Token& operator_token = consume_current_token();
+        if (is_token_kind(TokenKind::Plus) || is_token_kind(TokenKind::Minus) ||
+            is_token_kind(TokenKind::Not)) {
+            const Token& tok = consume_current_token();
             Expression* operand = parse_unary_expression();
             if (!operand) {
                 return nullptr;
             }
 
-            auto* expression =
-                create_expression_node(ExpressionKind::UNARY, operator_token.location);
-            if (operator_token.kind == TokenKind::Minus) {
-                expression->unary_operator = UnaryOperator::MINUS;
+            auto* expr = create_expression_node(ExpressionKind::UNARY, tok.loc);
+            if (tok.kind == TokenKind::Minus) {
+                expr->unary_op = UnaryOperator::MINUS;
             }
-            if (operator_token.kind == TokenKind::Not) {
-                expression->unary_operator = UnaryOperator::NOT;
+            if (tok.kind == TokenKind::Not) {
+                expr->unary_op = UnaryOperator::NOT;
             }
-            expression->left_operand = operand;
-            return expression;
+            expr->lhs = operand;
+            return expr;
         }
         return parse_primary_expression();
     }
@@ -576,66 +561,64 @@ class Parser {
           · 都不是: 报 Lack of expression.
         输出: 表达式节点. 最后一种情况返回 nullptr, 调用方遇空就停止向上构造. */
     Expression* parse_primary_expression() {
-        if (is_current_token_kind(TokenKind::IntConst)) {
-            const Token& token = consume_current_token();
-            auto* expression = create_expression_node(ExpressionKind::NUMBER, token.location);
-            expression->value = token.value;
-            return expression;
+        if (is_token_kind(TokenKind::IntConst)) {
+            const Token& tok = consume_current_token();
+            auto* expr = create_expression_node(ExpressionKind::NUMBER, tok.loc);
+            expr->value = tok.value;
+            return expr;
         }
 
-        if (is_current_token_kind(TokenKind::Ident)) {
+        if (is_token_kind(TokenKind::Ident)) {
             const Token& name = consume_current_token();
-            if (consume_token_if_matches(TokenKind::LParen)) {
-                auto* expression = create_expression_node(ExpressionKind::CALL, name.location);
-                expression->name = name.lexeme;
-                if (!is_current_token_kind(TokenKind::RParen)) {
+            if (match_token(TokenKind::LParen)) {
+                auto* expr = create_expression_node(ExpressionKind::CALL, name.loc);
+                expr->name = name.lexeme;
+                if (!is_token_kind(TokenKind::RParen)) {
                     while (true) {
-                        Expression* argument = parse_expression();
-                        if (argument) {
-                            expression->arguments.push_back(argument);
+                        Expression* arg = parse_expression();
+                        if (arg) {
+                            expr->args.push_back(arg);
                         }
-                        if (!consume_token_if_matches(TokenKind::Comma)) {
+                        if (!match_token(TokenKind::Comma)) {
                             break;
                         }
-                        if (is_current_token_kind(TokenKind::RParen) ||
-                            is_current_token_kind(TokenKind::Eof)) {
-                            report_current_token_error("Lack of expression");
+                        if (is_token_kind(TokenKind::RParen) || is_token_kind(TokenKind::Eof)) {
+                            report_token_error("Lack of expression");
                             break;
                         }
                     }
                 }
                 expect_token_kind(TokenKind::RParen, "Lack of ')'");
-                return expression;
+                return expr;
             }
 
-            auto* expression = create_expression_node(ExpressionKind::VARIABLE, name.location);
-            expression->name = name.lexeme;
-            return expression;
+            auto* expr = create_expression_node(ExpressionKind::VARIABLE, name.loc);
+            expr->name = name.lexeme;
+            return expr;
         }
 
-        if (consume_token_if_matches(TokenKind::LParen)) {
-            Expression* expression = parse_expression();
+        if (match_token(TokenKind::LParen)) {
+            Expression* expr = parse_expression();
             expect_token_kind(TokenKind::RParen, "Lack of ')'");
-            return expression;
+            return expr;
         }
 
-        report_current_token_error("Lack of expression");
+        report_token_error("Lack of expression");
         return nullptr;
     }
 
-    static Expression* build_binary_expression(BinaryOperator binary_operator,
-                                               SourceLocation location, Expression* left_operand,
-                                               Expression* right_operand) {
-        auto* expression = create_expression_node(ExpressionKind::BINARY, location);
-        expression->binary_operator = binary_operator;
-        expression->left_operand = left_operand;
-        expression->right_operand = right_operand;
-        return expression;
+    static Expression* build_binary_expression(BinaryOperator op, SourceLocation loc,
+                                               Expression* lhs, Expression* rhs) {
+        auto* expr = create_expression_node(ExpressionKind::BINARY, loc);
+        expr->binary_op = op;
+        expr->lhs = lhs;
+        expr->rhs = rhs;
+        return expr;
     }
 };
 
-const char* unary_operator_name(UnaryOperator unary_operator) {
-    switch (unary_operator) {
+const char* unary_operator_name(UnaryOperator op) {
+    switch (op) {
         case UnaryOperator::PLUS: return "+";
         case UnaryOperator::MINUS: return "-";
         case UnaryOperator::NOT: return "!";
@@ -643,8 +626,8 @@ const char* unary_operator_name(UnaryOperator unary_operator) {
     return "?";
 }
 
-const char* binary_operator_name(BinaryOperator binary_operator) {
-    switch (binary_operator) {
+const char* binary_operator_name(BinaryOperator op) {
+    switch (op) {
         case BinaryOperator::ADD: return "+";
         case BinaryOperator::SUB: return "-";
         case BinaryOperator::MUL: return "*";
@@ -662,51 +645,51 @@ const char* binary_operator_name(BinaryOperator binary_operator) {
     return "?";
 }
 
-void write_indentation_spaces(ostream& out, int count) {
-    out << string(count, ' ');
+void write_indentation_spaces(ostream& out, int n) {
+    out << string(n, ' ');
 }
 
-/*  把表达式缩进打印出来, 每下一层深度加 2. expression 为空时打印 <null> 占位. */
-void dump_expression_tree(const Expression* expression, ostream& out, int depth) {
+/*  把表达式缩进打印出来, 每下一层深度加 2. expr 为空时打印 <null> 占位. */
+void dump_expression_tree(const Expression* expr, ostream& out, int depth) {
     write_indentation_spaces(out, depth);
-    if (!expression) {
+    if (!expr) {
         out << "<null>\n";
         return;
     }
 
-    switch (expression->kind) {
-        case ExpressionKind::NUMBER: out << "Number(" << expression->value << ")\n"; break;
-        case ExpressionKind::VARIABLE: out << "Variable(" << expression->name << ")\n"; break;
+    switch (expr->kind) {
+        case ExpressionKind::NUMBER: out << "Number(" << expr->value << ")\n"; break;
+        case ExpressionKind::VARIABLE: out << "Variable(" << expr->name << ")\n"; break;
         case ExpressionKind::UNARY:
-            out << "Unary(" << unary_operator_name(expression->unary_operator) << ")\n";
-            dump_expression_tree(expression->left_operand, out, depth + 2);
+            out << "Unary(" << unary_operator_name(expr->unary_op) << ")\n";
+            dump_expression_tree(expr->lhs, out, depth + 2);
             break;
         case ExpressionKind::BINARY:
-            out << "Binary(" << binary_operator_name(expression->binary_operator) << ")\n";
-            dump_expression_tree(expression->left_operand, out, depth + 2);
-            dump_expression_tree(expression->right_operand, out, depth + 2);
+            out << "Binary(" << binary_operator_name(expr->binary_op) << ")\n";
+            dump_expression_tree(expr->lhs, out, depth + 2);
+            dump_expression_tree(expr->rhs, out, depth + 2);
             break;
         case ExpressionKind::CALL:
-            out << "Call(" << expression->name << ")\n";
-            for (const Expression* argument : expression->arguments) {
-                dump_expression_tree(argument, out, depth + 2);
+            out << "Call(" << expr->name << ")\n";
+            for (const Expression* arg : expr->args) {
+                dump_expression_tree(arg, out, depth + 2);
             }
             break;
     }
 }
 
-/*  把语句缩进打印出来, 每下一层深度加 2. statement 为空时打印 <null> 占位. */
-void dump_statement_tree(const Statement* statement, ostream& out, int depth) {
+/*  把语句缩进打印出来, 每下一层深度加 2. stmt 为空时打印 <null> 占位. */
+void dump_statement_tree(const Statement* stmt, ostream& out, int depth) {
     write_indentation_spaces(out, depth);
-    if (!statement) {
+    if (!stmt) {
         out << "<null>\n";
         return;
     }
 
-    switch (statement->kind) {
+    switch (stmt->kind) {
         case StatementKind::BLOCK:
             out << "Block {\n";
-            for (const Statement* child : statement->statements) {
+            for (const Statement* child : stmt->stmts) {
                 dump_statement_tree(child, out, depth + 2);
             }
             write_indentation_spaces(out, depth);
@@ -715,37 +698,37 @@ void dump_statement_tree(const Statement* statement, ostream& out, int depth) {
         case StatementKind::EMPTY: out << "Empty\n"; break;
         case StatementKind::EXPR:
             out << "ExprStmt\n";
-            dump_expression_tree(statement->expression, out, depth + 2);
+            dump_expression_tree(stmt->expr, out, depth + 2);
             break;
         case StatementKind::ASSIGN:
-            out << "Assign(" << statement->name << ")\n";
-            dump_expression_tree(statement->expression, out, depth + 2);
+            out << "Assign(" << stmt->name << ")\n";
+            dump_expression_tree(stmt->expr, out, depth + 2);
             break;
         case StatementKind::DECL:
-            out << "Decl(" << (statement->is_const ? "const " : "") << statement->name << ")\n";
-            dump_expression_tree(statement->expression, out, depth + 2);
+            out << "Decl(" << (stmt->is_const ? "const " : "") << stmt->name << ")\n";
+            dump_expression_tree(stmt->expr, out, depth + 2);
             break;
         case StatementKind::IF:
             out << "If\n";
-            dump_expression_tree(statement->condition, out, depth + 2);
-            dump_statement_tree(statement->then_branch, out, depth + 2);
-            if (statement->else_branch) {
+            dump_expression_tree(stmt->cond, out, depth + 2);
+            dump_statement_tree(stmt->then_stmt, out, depth + 2);
+            if (stmt->else_stmt) {
                 write_indentation_spaces(out, depth);
                 out << "Else\n";
-                dump_statement_tree(statement->else_branch, out, depth + 2);
+                dump_statement_tree(stmt->else_stmt, out, depth + 2);
             }
             break;
         case StatementKind::WHILE:
             out << "While\n";
-            dump_expression_tree(statement->condition, out, depth + 2);
-            dump_statement_tree(statement->body, out, depth + 2);
+            dump_expression_tree(stmt->cond, out, depth + 2);
+            dump_statement_tree(stmt->body, out, depth + 2);
             break;
         case StatementKind::BREAK: out << "Break\n"; break;
         case StatementKind::CONTINUE: out << "Continue\n"; break;
         case StatementKind::RETURN:
             out << "Return\n";
-            if (statement->expression) {
-                dump_expression_tree(statement->expression, out, depth + 2);
+            if (stmt->expr) {
+                dump_expression_tree(stmt->expr, out, depth + 2);
             }
             break;
     }
@@ -753,8 +736,8 @@ void dump_statement_tree(const Statement* statement, ostream& out, int depth) {
 
 }  // namespace
 
-Unit* parse_token_sequence(const vector<Token>& tokens, Diagnostics& diagnostics) {
-    Parser parser(tokens, diagnostics);
+Unit* parse_token_sequence(const vector<Token>& tokens, Diagnostics& diags) {
+    Parser parser(tokens, diags);
     return parser.parse_compilation_unit();
 }
 
@@ -764,13 +747,13 @@ void dump_syntax_tree(Unit* unit, ostream& out) {
         return;
     }
 
-    for (const Func* function : unit->functions) {
-        out << "FuncDef(" << (function->return_type == Type::VOID ? "void" : "int") << ' '
-            << function->name << ")\n";
-        for (const Parameter& parameter : function->parameters) {
+    for (const Func* fn : unit->funcs) {
+        out << "FuncDef(" << (fn->return_type == Type::VOID ? "void" : "int") << ' ' << fn->name
+            << ")\n";
+        for (const Parameter& param : fn->params) {
             write_indentation_spaces(out, 2);
-            out << "Param(int " << parameter.name << ")\n";
+            out << "Param(int " << param.name << ")\n";
         }
-        dump_statement_tree(function->body, out, 2);
+        dump_statement_tree(fn->body, out, 2);
     }
 }
