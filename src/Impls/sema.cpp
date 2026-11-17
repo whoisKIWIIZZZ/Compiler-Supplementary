@@ -44,7 +44,9 @@ class SemaChecker {
     int check_statement(Statement* node);
     int check_statement_block(Statement* node, bool enter_scope);
 };
+
 SemaChecker::SemaChecker(Diagnostics& diagnostics) : diagnostics_(diagnostics) {}
+
 void SemaChecker::error(SourceLocation loc, const string& message) {
     // 同一行只记一条报错, 避免后续连锁错误刷屏.
     if (reported_lines_.insert(loc.line).second) {
@@ -76,8 +78,10 @@ bool SemaChecker::declare(const string& name, const Symbol& symbol) {
 /* 按源码顺序登记函数, 当前签名先于函数体入表, 因而允许自身递归. */
 void SemaChecker::check_unit(Unit* unit) {
     scopes_.emplace_back();
-    declare("getint", {true, false, Type::INT, 0, {}, {}});//[func,const,type,params,loc,params-val]
-    declare("putint", {true, false, Type::VOID, 1, {}, {}});//这里getint和putint是必要的,因为libctoy.a
+    declare("getint",
+            {true, false, Type::INT, 0, {}, {}});//[func,const,type,params,loc,params-val]
+    declare("putint",
+            {true, false, Type::VOID, 1, {}, {}});//这里getint和putint是必要的,因为libctoy.a
 
     bool has_main = false;
     for (Func* function : unit->funcs) {
@@ -375,8 +379,6 @@ int SemaChecker::check_statement(Statement* node) {
 
     return NEXT;
 }
-
-
 
 void check_program_semantics(Unit* unit, Diagnostics& diags) {
     SemaChecker checker(diags);
