@@ -4,7 +4,7 @@ cmake-build-*/
 test.c
 
 # 静态库
-third_party/toyc/libtoyc.a
+# third_party/toyc/libtoyc.a
 
 # tests/test.py 生成的测试日志
 tests/lexical.log

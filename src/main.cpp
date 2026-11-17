@@ -93,7 +93,7 @@ int run_compiler_driver(int argc, char** argv) {
     }
 
     // 第二阶段: 语法分析; 语义分析已启用且语法无错时再做选做检查.
-    CompilationUnit* compilation_unit = parse_token_sequence(tokens, diagnostics);
+    Unit* compilation_unit = parse_token_sequence(tokens, diagnostics);
     if (!diagnostics.has_errors() && SEMA_ENABLED) {
         check_program_semantics(compilation_unit, diagnostics);
     }

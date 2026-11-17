@@ -29,9 +29,9 @@ class Parser {
           · 用 position_before 记下本轮起点; 一轮下来位置没前进就强推一个 Token, 避免死循环.
           · 一个函数定义都没读到且还没报过错时, 补报一条 Lack of function definition.
           · 收尾把当前 Token 的位置写进 end_location, 供语义分析报缺少 main.
-        输出: 新建的 CompilationUnit. 有错也返回, 由调用方看 diagnostics 决定是否使用. */
-    CompilationUnit* parse_compilation_unit() {
-        auto* unit = new CompilationUnit;
+        输出: 新建的 Unit. 有错也返回, 由调用方看 diagnostics 决定是否使用. */
+    Unit* parse_compilation_unit() {
+        auto* unit = new Unit;
         while (!is_current_token_kind(TokenKind::Eof)) {
             size_t position_before = position;
             if (is_current_token_kind(TokenKind::KwInt) ||
@@ -163,10 +163,10 @@ class Parser {
 
     /*  解析一个函数定义: 返回类型 名字 ( 形参表 ) 语句块.
         返回类型不是 int 或 void 时按 int 处理, 名字缺失时留空, 两种情况都记报错.
-        有错也返回一个 FunctionDefinition, 由调用方看 diagnostics 决定是否使用. */
-    FunctionDefinition* parse_function_definition() {
+        有错也返回一个 Func, 由调用方看 diagnostics 决定是否使用. */
+    Func* parse_function_definition() {
         const Token& type_token = consume_current_token();
-        auto* function = new FunctionDefinition;
+        auto* function = new Func;
         function->return_type = (type_token.kind == TokenKind::KwVoid ? Type::VOID : Type::INT);
         function->location = type_token.location;
 
@@ -753,18 +753,18 @@ void dump_statement_tree(const Statement* statement, ostream& out, int depth) {
 
 }  // namespace
 
-CompilationUnit* parse_token_sequence(const vector<Token>& tokens, Diagnostics& diagnostics) {
+Unit* parse_token_sequence(const vector<Token>& tokens, Diagnostics& diagnostics) {
     Parser parser(tokens, diagnostics);
     return parser.parse_compilation_unit();
 }
 
-void dump_syntax_tree(CompilationUnit* unit, ostream& out) {
+void dump_syntax_tree(Unit* unit, ostream& out) {
     if (!unit) {
         out << "<null>\n";
         return;
     }
 
-    for (const FunctionDefinition* function : unit->functions) {
+    for (const Func* function : unit->functions) {
         out << "FuncDef(" << (function->return_type == Type::VOID ? "void" : "int") << ' '
             << function->name << ")\n";
         for (const Parameter& parameter : function->parameters) {

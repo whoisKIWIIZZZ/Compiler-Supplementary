@@ -1,8 +1,8 @@
 /*  接口 ②: 语法分析 -> 语义分析 / IR 生成. 负责人: 前端, IR 生成参与评审.
 
     对应文法 (docs/team/Toy-C语法规范.md, 以官方站点 /docs/reference/grammar 为准):
-      CompilationUnit -> FunctionDefinition+          ToyC 没有全局变量
-      FunctionDefinition -> ('int'|'void') ID '(' [Parameter (',' Parameter)*] ')' Block
+      Unit -> Func+          ToyC 没有全局变量
+      Func -> ('int'|'void') ID '(' [Parameter (',' Parameter)*] ')' Block
       Parameter    -> 'int' ID
       Statement    -> Block | ';' | Expression ';' | ID '=' Expression ';'
                    | 'int' ID ['=' Expression] ';'
@@ -125,7 +125,7 @@ struct Parameter {
     SourceLocation location;  // 形参名的位置
 };
 
-struct FunctionDefinition {
+struct Func {
     Type return_type = Type::INT;
     string name;
     SourceLocation location;      // 函数名 Token
@@ -135,8 +135,8 @@ struct FunctionDefinition {
     Statement* body = nullptr;
 };
 
-struct CompilationUnit {
-    vector<FunctionDefinition*> functions;  // 源码顺序, 至少一个
+struct Unit {
+    vector<Func*> functions;  // 源码顺序, 至少一个
     SourceLocation end_location;            // 文件末尾 Eof Token 的位置, "缺少 main" 报这一行
 };
 
@@ -146,4 +146,4 @@ Expression* create_expression_node(ExpressionKind kind, SourceLocation location)
 Statement* create_statement_node(StatementKind kind, SourceLocation location);
 
 /* 调试用: 把 AST 缩进打印出来. 不是评测输出, 写到哪里由调用方决定. */
-void dump_syntax_tree(CompilationUnit* unit, ostream& out);
+void dump_syntax_tree(Unit* unit, ostream& out);

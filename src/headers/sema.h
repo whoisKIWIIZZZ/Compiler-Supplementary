@@ -12,6 +12,6 @@
     循环外的 break 与 continue 报关键字, 常量除零报 '/' 或 '%'.
     int 函数缺返回报函数体的 '}', 缺 main 报文件最后一行.
     预置 int getint() 与 void putint(int). */
-void check_program_semantics(CompilationUnit* unit, Diagnostics& diagnostics);
+void check_program_semantics(Unit* unit, Diagnostics& diagnostics);
 /* 置为 false 时 main.cpp 跳过语义分析 (还没写完时用). */
 inline constexpr bool SEMA_ENABLED = true;
