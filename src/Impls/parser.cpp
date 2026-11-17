@@ -759,7 +759,18 @@ CompilationUnit* parse_token_sequence(const vector<Token>& tokens, Diagnostics& 
 }
 
 void dump_syntax_tree(CompilationUnit* unit, ostream& out) {
-    (void)unit;
-    (void)out;
-    // throw_not_implemented("dump (part 2, Impls/parser.cpp)");
+    if (!unit) {
+        out << "<null>\n";
+        return;
+    }
+
+    for (const FunctionDefinition* function : unit->functions) {
+        out << "FuncDef(" << (function->return_type == Type::VOID ? "void" : "int") << ' '
+            << function->name << ")\n";
+        for (const Parameter& parameter : function->parameters) {
+            write_indentation_spaces(out, 2);
+            out << "Param(int " << parameter.name << ")\n";
+        }
+        dump_statement_tree(function->body, out, 2);
+    }
 }
