@@ -3,16 +3,18 @@
 
 在 localhost:14112 上启动一个本地网页, 左侧编辑 ToyC 源码, 右侧上方展示
 编译器的 stdout, 右侧下方展示 stderr. 顶部一行选择输出模式并触发编译.
+启动前先构建一次项目, 构建失败则不启动; --no-build 可以跳过构建.
 
 用法:
     python3 scripts/visualize.py
-    python3 scripts/visualize.py --compiler build/compiler --port 14112
+    python3 scripts/visualize.py --no-build --compiler build/compiler --port 14112
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -21,7 +23,7 @@ from pathlib import Path
 from typing import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_COMPILER = REPO_ROOT / "build" / "compiler"
+DEFAULT_BUILD_DIR = REPO_ROOT / "build"
 
 # 页面上的模式键与编译器命令行开关一一对应.
 MODE_FLAGS = {
@@ -33,6 +35,7 @@ MODE_FLAGS = {
 
 MAX_REQUEST_BYTES = 1 << 20
 COMPILE_TIMEOUT_SECONDS = 15.0
+BUILD_TIMEOUT_SECONDS = 600.0
 
 PAGE = r"""<!doctype html>
 <html lang="zh-CN">
@@ -502,13 +505,59 @@ class RequestHandler(BaseHTTPRequestHandler):
             pass
 
 
+def build_project(build_dir: Path) -> str | None:
+    """构建 CMake 工程. 成功返回 None, 失败返回带构建输出的错误说明.
+
+    构建目录还没有 CMakeCache.txt 时先配置, 再执行增量构建.
+    """
+    cmake = shutil.which("cmake")
+    if cmake is None:
+        return "找不到 cmake, 请先安装, 或用 --no-build 跳过构建"
+
+    commands: list[list[str]] = []
+    if not (build_dir / "CMakeCache.txt").is_file():
+        commands.append([cmake, "-S", str(REPO_ROOT), "-B", str(build_dir)])
+    commands.append([cmake, "--build", str(build_dir), "--parallel"])
+
+    for command in commands:
+        print(f"构建: {' '.join(command)}", flush=True)
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=BUILD_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return f"构建超时（超过 {BUILD_TIMEOUT_SECONDS:.0f} 秒）: {' '.join(command)}"
+        except OSError as error:
+            return f"无法执行构建命令 {command[0]}: {error}"
+
+        if completed.returncode != 0:
+            output = (completed.stdout + completed.stderr).strip()
+            return f"构建失败（退出码 {completed.returncode}）:\n{output}"
+    return None
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="ToyC 编译器前端可视化: 在 localhost:14112 上提供源码编辑与编译结果展示.",
     )
     parser.add_argument(
-        "--compiler", default=str(DEFAULT_COMPILER),
-        help="编译器可执行文件路径（默认 build/compiler）",
+        "--build-dir", default=str(DEFAULT_BUILD_DIR),
+        help="CMake 构建目录（默认 build/）",
+    )
+    parser.add_argument(
+        "--no-build", action="store_true",
+        help="跳过启动前的构建",
+    )
+    parser.add_argument(
+        "--compiler", default=None,
+        help="编译器可执行文件路径（默认 <构建目录>/compiler）",
     )
     parser.add_argument(
         "--host", default="127.0.0.1",
@@ -523,7 +572,20 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    compiler = Path(args.compiler).expanduser().resolve()
+    build_dir = Path(args.build_dir).expanduser().resolve()
+
+    if not args.no_build:
+        error = build_project(build_dir)
+        if error is not None:
+            print(error, file=sys.stderr)
+            return 2
+        print("构建完成.", flush=True)
+
+    if args.compiler is not None:
+        compiler = Path(args.compiler).expanduser().resolve()
+    else:
+        compiler = build_dir / "compiler"
+
     if not compiler.is_file():
         print(f"警告: 找不到编译器 {compiler}", file=sys.stderr)
         print("页面仍会启动, 但编译请求会返回错误.", file=sys.stderr, flush=True)
