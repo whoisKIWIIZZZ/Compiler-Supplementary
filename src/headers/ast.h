@@ -145,5 +145,25 @@ Expression* create_expression_node(ExpressionKind kind, SourceLocation loc);
 /* 创建一个 kind 与 loc 已填好、其余字段为默认值的语句节点. */
 Statement* create_statement_node(StatementKind kind, SourceLocation loc);
 
-/* 调试用: 把 AST 缩进打印出来. 不是评测输出, 写到哪里由调用方决定. */
+/*  调试用: 把整棵 AST 缩进打印出来, 每个节点一行. 不是评测输出, 写到哪里由调用方决定.
+
+    输出格式:
+      · 每行是 缩进 + 角色前缀 + 节点行, 每层嵌套缩进两格, 位置一律 @行:列 (1-based).
+      · 节点行含 种类, 名称或运算符或常量值; Func 行先返回类型后名字,
+        Decl 行给出 const 与 int, Unit 行给出 end= 文件末尾位置,
+        Block 行给出 end= '}' 的位置, "int 函数缺少返回" 按它报错.
+      · 有角色区分的子节点带前缀: Binary 的 left:/right:, Call 的 arg0:/arg1:,
+        If 与 While 的 cond:/then:/else:/body:; If 没有 else 时补一行 else: <无>.
+    样例:
+      Unit end=6:1
+        Func int main @1:1
+          Block @1:17 end=6:1
+            Decl int a @2:5
+              Number 1 @2:9
+            If @3:5
+              cond: Variable i @3:11
+              then: Block @3:14 end=5:5
+                Break @4:9
+              else: <无>
+    调用前提: 语法无错, 树是完整可用的; 空指针一律按 <null> 占位打印. */
 void dump_syntax_tree(Unit* unit, ostream& out);

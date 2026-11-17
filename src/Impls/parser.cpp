@@ -153,7 +153,7 @@ class Parser {
         if (count_reported_errors() > before) {
             // 已经报过错就直接同步
             synchronize_statement_boundary();
-        } else if (!expect_token_kind(TokenKind::Semicolon, "Lack of ';'")) {
+        } else if (!expect_token_kind(TokKind::Semicolon, "Lack of ';'")) {
             synchronize_statement_boundary();
         }
     }
@@ -675,6 +675,8 @@ void dump_expression_tree(const Expression* expr, ostream& out, int depth) {
                 dump_expression_tree(arg, out, depth + 2);
             }
             break;
+        case ExpressionKind::NUMBER:
+        case ExpressionKind::VARIABLE: break;
     }
 }
 
@@ -692,10 +694,7 @@ void dump_statement_tree(const Statement* stmt, ostream& out, int depth) {
             for (const Statement* child : stmt->stmts) {
                 dump_statement_tree(child, out, depth + 2);
             }
-            write_indentation_spaces(out, depth);
-            out << "}\n";
             break;
-        case StatementKind::EMPTY: out << "Empty\n"; break;
         case StatementKind::EXPR:
             out << "ExprStmt\n";
             dump_expression_tree(stmt->expr, out, depth + 2);
@@ -731,16 +730,21 @@ void dump_statement_tree(const Statement* stmt, ostream& out, int depth) {
                 dump_expression_tree(stmt->expr, out, depth + 2);
             }
             break;
+        case StatementKind::EMPTY:
+        case StatementKind::BREAK:
+        case StatementKind::CONTINUE: break;
     }
 }
 
-}  // namespace
+} // namespace
 
 Unit* parse_token_sequence(const vector<Token>& tokens, Diagnostics& diags) {
     Parser parser(tokens, diags);
     return parser.parse_compilation_unit();
 }
 
+/*  把整棵 AST 缩进打印出来. Unit 行给出文件末尾位置, Func 行给出返回类型,
+    Param 给出形参名与位置, 其余节点由 dump_statement_tree 递归打印. */
 void dump_syntax_tree(Unit* unit, ostream& out) {
     if (!unit) {
         out << "<null>\n";

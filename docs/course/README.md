@@ -19,11 +19,12 @@
 站点内容会变（已有的例子：`NUMBER` 正则改过，PDF 版还是旧的）。要更新就整份重取，不要手工挑着改：
 
 ```sh
-cd /tmp && rm -rf cp-src
-git clone --depth 1 https://github.com/lightsmilew/compiler-principles.git cp-src
-rm -rf ~/Compiler-Practice/docs/course/site
-cp -r cp-src/docs/{guide,labs,reference,optim} ~/Compiler-Practice/docs/course/site/
-rm -f ~/Compiler-Practice/docs/course/site/*/_category_.json
+rm -rf .cp-src
+git clone --depth 1 https://github.com/lightsmilew/compiler-principles.git .cp-src
+rm -rf docs/course/site
+cp -r .cp-src/docs/{guide,labs,reference,optim} docs/course/site/
+rm -f docs/course/site/*/_category_.json
+rm -rf .cp-src
 ```
 
 `attachments/` 里有五个文件，从站点「资源下载」页的链接直接下：

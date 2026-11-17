@@ -114,7 +114,7 @@ TokenKind classify_keyword_token(const string& x) {
     if (x == "return") {
         return TokenKind::KwReturn;
     }
-    return TokenKind::Ident;
+    return TokKind::Ident;
 }
 
 int step_dfa_transition(int st, char ch) {
