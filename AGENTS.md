@@ -255,7 +255,7 @@ struct SourceLoc {
       · 空格与制表符: p 与 c 各加 1.
       · 行注释: 吃掉两个斜杠之后到行尾之前的所有字符, 不消费那个换行.
     输出: 无返回值. 出口时 p, l, c 指向下一个 Token 的首字符, 或文件末尾. */
-void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags);
+void skip_whitespace_comments(string_view s, int& p, int& l, int& c, Diagnostics& diags);
 
 ```
 
