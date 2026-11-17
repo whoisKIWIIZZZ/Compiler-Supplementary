@@ -98,6 +98,6 @@ Module* generate_ir(Unit* unit){
     ctx.module = new_module();
     ctx.b.module = ctx.module;
     declareExternalFunctions(ctx.module);
-    for(Func* f:unit->functions) emitFunction(ctx,f);
+    for(Func* f:unit->funcs) emitFunction(ctx,f);
     return ctx.module;
 }

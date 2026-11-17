@@ -38,13 +38,13 @@ enum class TokenKind {
 struct Token {
     TokenKind kind = TokenKind::Eof;
     std::string lexeme;       // 源文本原样, 如 "main" "<=" "123"
-    SourceLocation location;  // 第一个字符的位置
+    SourceLocation loc;  // 第一个字符的位置
     std::int64_t value = 0;   // 仅 IntConst 有意义; 是否越界由词法阶段检查
 };
 
 /* 取 TokenKind 在 -token 输出"类型"一栏的文字. */
-inline std::string_view token_spelling(TokenKind kind) {
-    switch (kind) {
+inline std::string_view token_spelling(TokenKind k) {
+    switch (k) {
         case TokenKind::Ident: return "Ident";
         case TokenKind::IntConst: return "IntConst";
         case TokenKind::KwInt: return "'int'";
@@ -84,13 +84,13 @@ inline std::string_view token_spelling(TokenKind kind) {
 }
 
 /* 拼出 -token 输出里的一行, 不带换行符. 结果形如 <序号>:<类型>:<内容>. */
-inline std::string format_token(std::size_t index, const Token& token) {
+inline std::string format_token(std::size_t index, const Token& t) {
     std::string line = std::to_string(index);
     line += ':';
-    line += token_spelling(token.kind);
+    line += token_spelling(t.kind);
     line += ':';
     line += '"';
-    line += token.lexeme;
+    line += t.lexeme;
     line += '"';
     return line;
 }

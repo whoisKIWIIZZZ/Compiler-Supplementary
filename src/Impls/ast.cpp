@@ -1,15 +1,15 @@
 #include "headers/ast.h"
 
-Expression* create_expression_node(ExpressionKind kind, SourceLocation location) {
-    Expression* expression_node = new Expression;
-    expression_node->kind = kind;
-    expression_node->location = location;
-    return expression_node;
+Expression* create_expression_node(ExpressionKind kind, SourceLocation loc) {
+    Expression* expr = new Expression;
+    expr->kind = kind;
+    expr->loc = loc;
+    return expr;
 }
 
-Statement* create_statement_node(StatementKind kind, SourceLocation location) {
-    Statement* statement_node = new Statement;
-    statement_node->kind = kind;
-    statement_node->location = location;
-    return statement_node;
+Statement* create_statement_node(StatementKind kind, SourceLocation loc) {
+    Statement* stmt = new Statement;
+    stmt->kind = kind;
+    stmt->loc = loc;
+    return stmt;
 }

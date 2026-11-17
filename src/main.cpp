@@ -46,12 +46,12 @@ int report_usage_error() {
       · 未实现的功能抛 NotImplemented, 由 main 捕获后转成 4. */
 int run_compiler_driver(int argc, char** argv) {
     Mode mode = Mode::None;
-    [[maybe_unused]] bool optimize_flag = false;
-    Diagnostics diagnostics;
+    [[maybe_unused]] bool optimize = false;
+    Diagnostics diags;
 
     // 先确定输出模式, 再读源码.
-    for (int argument_index = 1; argument_index < argc; ++argument_index) {
-        const char* argument = argv[argument_index];
+    for (int i = 1; i < argc; ++i) {
+        const char* argument = argv[i];
         if (strcmp(argument, "-token") == 0) {
             mode = Mode::Token;
         } else if (strcmp(argument, "-ast") == 0) {
@@ -61,7 +61,7 @@ int run_compiler_driver(int argc, char** argv) {
         } else if (strcmp(argument, "-asm") == 0) {
             mode = Mode::Asm;
         } else if (strcmp(argument, "-opt") == 0) {
-            optimize_flag = true;
+            optimize = true;
         } else {
             return report_usage_error();
         }
@@ -77,32 +77,32 @@ int run_compiler_driver(int argc, char** argv) {
     const string source((istreambuf_iterator<char>(cin)), istreambuf_iterator<char>());
 
     // 第一阶段: 词法分析.
-    const vector<Token> tokens = tokenize_source_text(source, diagnostics);
+    const vector<Token> tokens = tokenize_source_text(source, diags);
     if (mode == Mode::Token) {
         // 词法错误按 -ast 的 reject 格式写到 stdout, 后面空一行再列合法 Token.
-        if (diagnostics.has_errors()) {
-            diagnostics.print_reject(cout);
+        if (diags.has_errors()) {
+            diags.print_reject(cout);
             cout << '\n';
         }
-        for (size_t token_index = 0; token_index < tokens.size(); ++token_index) {
-            if (tokens[token_index].kind == TokenKind::Eof) {
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            if (tokens[i].kind == TokenKind::Eof) {
                 break;
             }
-            cout << format_token(token_index, tokens[token_index]) << '\n';
+            cout << format_token(i, tokens[i]) << '\n';
         }
-        diagnostics.print_human_readable(cerr);
+        diags.print_human_readable(cerr);
         return 0;  // return value 以希冀测试点为准
     }
 
     // 第二阶段: 语法分析; 语义分析已启用且语法无错时再做选做检查.
-    Unit* compilation_unit = parse_token_sequence(tokens, diagnostics);
-    if (!diagnostics.has_errors() && SEMA_ENABLED) {
-        check_program_semantics(compilation_unit, diagnostics);
+    Unit* unit = parse_token_sequence(tokens, diags);
+    if (!diags.has_errors() && SEMA_ENABLED) {
+        check_program_semantics(unit, diags);
     }
     if (mode == Mode::Ast) {
-        if (diagnostics.has_errors()) {
-            diagnostics.print_reject(cout);
-            diagnostics.print_human_readable(cerr);
+        if (diags.has_errors()) {
+            diags.print_reject(cout);
+            diags.print_human_readable(cerr);
             return 0;  // return value 以希冀测试点为准
         }
         cout << "accept\n";
@@ -117,8 +117,8 @@ int run_compiler_driver(int argc, char** argv) {
 int main(int argc, char** argv) {
     try {
         return run_compiler_driver(argc, argv);
-    } catch (const NotImplemented& error) {
-        cerr << error.what() << '\n';
+    } catch (const NotImplemented& e) {
+        cerr << e.what() << '\n';
         return 4;
     }
 }

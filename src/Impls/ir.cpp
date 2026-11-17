@@ -83,7 +83,7 @@ void set_operand(Value* inst,int i,Value* v){
     v->users.push_back(inst);
 }
 
-void replace_all_uses_with(Value* from,Value* to){
+void replace_uses(Value* from,Value* to){
     vector<Value*> us = from->users;   //先拷一份, 下面会改 from->users
     for(Value* u:us){
         for(int i=0;i<(int)u->ops.size();i++){
