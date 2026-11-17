@@ -29,6 +29,7 @@ DEFAULT_BUILD_DIR = REPO_ROOT / "build"
 MODE_FLAGS = {
     "token": "-token",
     "ast": "-ast",
+    "dump-ast": "-dump-ast",
     "ir": "-ir",
     "asm": "-asm",
 }
@@ -224,6 +225,7 @@ pre:empty::before {
       <legend class="sr-only">输出模式</legend>
       <label><input type="radio" name="mode" value="token"><span>-token</span></label>
       <label><input type="radio" name="mode" value="ast" checked><span>-ast</span></label>
+      <label><input type="radio" name="mode" value="dump-ast"><span>-dump-ast</span></label>
       <label><input type="radio" name="mode" value="ir"><span>-ir</span></label>
       <label><input type="radio" name="mode" value="asm"><span>-asm</span></label>
     </fieldset>
@@ -265,10 +267,26 @@ const compileButton = document.getElementById("compile");
 const statusView = document.getElementById("status");
 
 const STORAGE_KEY = "toyc.frontend.v1";
-const SAMPLE_SOURCE = `int main() {
-    int a = 1;
-    int b = 2;
-    return a + b;
+const SAMPLE_SOURCE = `int abs(int x) {
+    if (x < 0) {
+        return -x;
+    }
+    return x;
+}
+
+int main() {
+    int sum = 0;
+    int i = 0;
+    while (i <= 3) {
+        if (i == 2) {
+            i = i + 1;
+            continue;
+        }
+        sum = sum + abs(i - 2);
+        i = i + 1;
+    }
+    putint(sum);
+    return 0;
 }
 `;
 

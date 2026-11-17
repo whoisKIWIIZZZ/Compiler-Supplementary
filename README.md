@@ -95,6 +95,23 @@ AST 测试脚本不检查编译器退出码，语义 reject 的退出码已另�
 尚未验证 Linux 构建及代码生成全链路；后者需要完成目标代码生成并配置 RISC-V 工具链、
 QEMU 和课程运行库。当前结果不代表 `-asm` 或全阶段回归已通过。
 
+## 调试输出与本地可视化
+
+`-dump-ast` 是调试模式，不参与评测：语法无错时把整棵 AST 缩进打印到 stdout，
+每个节点一行，含种类、名称/运算符/常量值与 `@行:列` 位置；Binary 的 `left:`/`right:`、
+If 的 `cond:`/`then:`/`else:` 等前缀标明子节点角色，Unit 与 Block 行给出 `end=` 位置：
+
+```sh
+./build/compiler -dump-ast < tests/syntax/a05_function_call.c
+```
+
+`scripts/visualize.py` 在 localhost:14112 起一个本地页面（亮色主题），左侧编辑源码，
+右侧分别展示 stdout 与 stderr，顶部模式条含 `-token`/`-ast`/`-dump-ast`/`-ir`/`-asm`：
+
+```sh
+python3 scripts/visualize.py   # 启动前自动 cmake 构建，可用 --no-build 跳过
+```
+
 ## 参考资料与官方资源
 
 课程官方站点：<https://lightsmilew.github.io/compiler-principles/>

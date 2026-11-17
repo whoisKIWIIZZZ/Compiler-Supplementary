@@ -662,115 +662,171 @@ const char* binary_operator_name(BinaryOperator binary_operator) {
     return "?";
 }
 
-void write_indentation_spaces(ostream& out, int count) {
-    out << string(count, ' ');
+/* 把一行节点连同缩进与角色前缀写出去, depth 直接按空格数计, 子层加 2. */
+void print_dump_line(ostream& out, int depth, const string& prefix, const string& content) {
+    out << string(depth, ' ') << prefix << content << '\n';
 }
 
-/*  把表达式缩进打印出来, 每下一层深度加 2. expression 为空时打印 <null> 占位. */
-void dump_expression_tree(const Expression* expression, ostream& out, int depth) {
-    write_indentation_spaces(out, depth);
+/* 位置统一写成 @行:列, 与报错输出一致, 行列号都从 1 起. */
+string format_dump_location(SourceLocation location) {
+    return "@" + to_string(location.line) + ":" + to_string(location.column);
+}
+
+/* Type 的调试名, 拼写与源码一致. */
+const char* type_name(Type type) {
+    switch (type) {
+        case Type::INT: return "int";
+        case Type::VOID: return "void";
+    }
+    return "?";
+}
+
+/*  把表达式缩进打印出来, 每下一层深度加 2, prefix 写父节点给的角色 (left: 等).
+    expression 为空时按 <null> 占位打印. */
+void dump_expression_tree(const Expression* expression, ostream& out, int depth,
+                          const string& prefix) {
     if (!expression) {
-        out << "<null>\n";
+        print_dump_line(out, depth, prefix, "<null>");
         return;
     }
 
+    string content;
     switch (expression->kind) {
-        case ExpressionKind::NUMBER: out << "Number(" << expression->value << ")\n"; break;
-        case ExpressionKind::VARIABLE: out << "Variable(" << expression->name << ")\n"; break;
+        case ExpressionKind::NUMBER: content = "Number " + to_string(expression->value); break;
+        case ExpressionKind::VARIABLE: content = "Variable " + expression->name; break;
         case ExpressionKind::UNARY:
-            out << "Unary(" << unary_operator_name(expression->unary_operator) << ")\n";
-            dump_expression_tree(expression->left_operand, out, depth + 2);
+            content = string("Unary ") + unary_operator_name(expression->unary_operator);
             break;
         case ExpressionKind::BINARY:
-            out << "Binary(" << binary_operator_name(expression->binary_operator) << ")\n";
-            dump_expression_tree(expression->left_operand, out, depth + 2);
-            dump_expression_tree(expression->right_operand, out, depth + 2);
+            content = string("Binary ") + binary_operator_name(expression->binary_operator);
+            break;
+        case ExpressionKind::CALL: content = "Call " + expression->name; break;
+    }
+    content += ' ' + format_dump_location(expression->location);
+    print_dump_line(out, depth, prefix, content);
+
+    // 各种类只递归自己有的子节点, 顺序与源码阅读顺序一致.
+    switch (expression->kind) {
+        case ExpressionKind::UNARY:
+            dump_expression_tree(expression->left_operand, out, depth + 2, "");
+            break;
+        case ExpressionKind::BINARY:
+            dump_expression_tree(expression->left_operand, out, depth + 2, "left: ");
+            dump_expression_tree(expression->right_operand, out, depth + 2, "right: ");
             break;
         case ExpressionKind::CALL:
-            out << "Call(" << expression->name << ")\n";
-            for (const Expression* argument : expression->arguments) {
-                dump_expression_tree(argument, out, depth + 2);
+            for (size_t argument_index = 0; argument_index < expression->arguments.size();
+                 ++argument_index) {
+                dump_expression_tree(expression->arguments[argument_index], out, depth + 2,
+                                     "arg" + to_string(argument_index) + ": ");
             }
             break;
+        case ExpressionKind::NUMBER:
+        case ExpressionKind::VARIABLE: break;
     }
 }
 
-/*  把语句缩进打印出来, 每下一层深度加 2. statement 为空时打印 <null> 占位. */
-void dump_statement_tree(const Statement* statement, ostream& out, int depth) {
-    write_indentation_spaces(out, depth);
+/*  把语句缩进打印出来, 每下一层深度加 2, prefix 写父节点给的角色 (cond: 等).
+    statement 为空时按 <null> 占位打印. */
+void dump_statement_tree(const Statement* statement, ostream& out, int depth,
+                         const string& prefix) {
     if (!statement) {
-        out << "<null>\n";
+        print_dump_line(out, depth, prefix, "<null>");
         return;
     }
+
+    string content;
+    switch (statement->kind) {
+        case StatementKind::BLOCK: content = "Block"; break;
+        case StatementKind::EMPTY: content = "Empty"; break;
+        case StatementKind::EXPR: content = "ExprStmt"; break;
+        case StatementKind::ASSIGN: content = "Assign " + statement->name; break;
+        case StatementKind::DECL:
+            content = statement->is_const ? "Decl const int " : "Decl int ";
+            content += statement->name;
+            break;
+        case StatementKind::IF: content = "If"; break;
+        case StatementKind::WHILE: content = "While"; break;
+        case StatementKind::BREAK: content = "Break"; break;
+        case StatementKind::CONTINUE: content = "Continue"; break;
+        case StatementKind::RETURN: content = "Return"; break;
+    }
+    content += ' ' + format_dump_location(statement->location);
+    // Block 额外给出 '}' 的位置, "int 函数缺少返回" 按它报错.
+    if (statement->kind == StatementKind::BLOCK) {
+        content += " end=" + to_string(statement->right_brace_location.line) + ':' +
+                   to_string(statement->right_brace_location.column);
+    }
+    print_dump_line(out, depth, prefix, content);
 
     switch (statement->kind) {
         case StatementKind::BLOCK:
-            out << "Block {\n";
             for (const Statement* child : statement->statements) {
-                dump_statement_tree(child, out, depth + 2);
+                dump_statement_tree(child, out, depth + 2, "");
             }
-            write_indentation_spaces(out, depth);
-            out << "}\n";
             break;
-        case StatementKind::EMPTY: out << "Empty\n"; break;
         case StatementKind::EXPR:
-            out << "ExprStmt\n";
-            dump_expression_tree(statement->expression, out, depth + 2);
-            break;
         case StatementKind::ASSIGN:
-            out << "Assign(" << statement->name << ")\n";
-            dump_expression_tree(statement->expression, out, depth + 2);
-            break;
         case StatementKind::DECL:
-            out << "Decl(" << (statement->is_const ? "const " : "") << statement->name << ")\n";
-            dump_expression_tree(statement->expression, out, depth + 2);
+        case StatementKind::RETURN:
+            // DECL 与 RETURN 的表达式可以为空, 为空时该节点自然没有子行.
+            if (statement->expression) {
+                dump_expression_tree(statement->expression, out, depth + 2, "");
+            }
             break;
         case StatementKind::IF:
-            out << "If\n";
-            dump_expression_tree(statement->condition, out, depth + 2);
-            dump_statement_tree(statement->then_branch, out, depth + 2);
+            dump_expression_tree(statement->condition, out, depth + 2, "cond: ");
+            dump_statement_tree(statement->then_branch, out, depth + 2, "then: ");
+            // 没有 else 时补一行占位, 与漏打 else 的情况明确区分.
             if (statement->else_branch) {
-                write_indentation_spaces(out, depth);
-                out << "Else\n";
-                dump_statement_tree(statement->else_branch, out, depth + 2);
+                dump_statement_tree(statement->else_branch, out, depth + 2, "else: ");
+            } else {
+                print_dump_line(out, depth + 2, "else: ", "<无>");
             }
             break;
         case StatementKind::WHILE:
-            out << "While\n";
-            dump_expression_tree(statement->condition, out, depth + 2);
-            dump_statement_tree(statement->body, out, depth + 2);
+            dump_expression_tree(statement->condition, out, depth + 2, "cond: ");
+            dump_statement_tree(statement->body, out, depth + 2, "body: ");
             break;
-        case StatementKind::BREAK: out << "Break\n"; break;
-        case StatementKind::CONTINUE: out << "Continue\n"; break;
-        case StatementKind::RETURN:
-            out << "Return\n";
-            if (statement->expression) {
-                dump_expression_tree(statement->expression, out, depth + 2);
-            }
-            break;
+        case StatementKind::EMPTY:
+        case StatementKind::BREAK:
+        case StatementKind::CONTINUE: break;
     }
 }
 
-}  // namespace
+} // namespace
 
 Unit* parse_token_sequence(const vector<Token>& tokens, Diagnostics& diagnostics) {
     Parser parser(tokens, diagnostics);
     return parser.parse_compilation_unit();
 }
 
+/*  把整棵 AST 缩进打印出来. Unit 行给出文件末尾位置, Func 行给出返回类型,
+    Param 给出形参名与位置, 其余节点由 dump_statement_tree 递归打印. */
 void dump_syntax_tree(Unit* unit, ostream& out) {
     if (!unit) {
         out << "<null>\n";
         return;
     }
 
+    // 文件末尾位置单独成行, "缺少 main" 按它报错.
+    out << "Unit end=" << unit->end_location.line << ':' << unit->end_location.column << '\n';
+
     for (const Func* function : unit->functions) {
-        out << "FuncDef(" << (function->return_type == Type::VOID ? "void" : "int") << ' '
-            << function->name << ")\n";
+        // 函数行先写返回类型再写名字, 与源码的阅读顺序一致.
+        string function_line = string("Func ") + type_name(function->return_type);
+        function_line += ' ';
+        function_line += function->name;
+        function_line += ' ' + format_dump_location(function->location);
+        print_dump_line(out, 0, "", function_line);
+
         for (const Parameter& parameter : function->parameters) {
-            write_indentation_spaces(out, 2);
-            out << "Param(int " << parameter.name << ")\n";
+            string parameter_line = string("Param int ") + parameter.name;
+            parameter_line += ' ' + format_dump_location(parameter.location);
+            print_dump_line(out, 2, "", parameter_line);
         }
-        dump_statement_tree(function->body, out, 2);
+
+        // 函数体一定是 Block, 形参与它共用最外层作用域.
+        dump_statement_tree(function->body, out, 2, "");
     }
 }
