@@ -17,6 +17,8 @@
 #include "headers/sema.h"
 #include "headers/ir.h"
 #include "headers/irgen.h"
+#include "headers/ir.h"
+#include "headers/irgen.h"
 
 using namespace std;
 enum class Mode { None, Token, Ast, Ir, Asm };
