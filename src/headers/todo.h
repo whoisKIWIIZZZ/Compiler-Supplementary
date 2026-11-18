@@ -1,4 +1,4 @@
-/* 未实现功能的占位. throw_not_implemented 抛出 NotImplemented, 提示哪一块还没写. */
+/* 未实现功能的占位. TODO 抛出 NotImplemented, 提示哪一块还没写. */
 #pragma once
 
 #include <stdexcept>
@@ -12,6 +12,6 @@ struct NotImplemented : std::logic_error {
 };
 
 /* 标记某块功能还没实现, 直接抛出 NotImplemented. 遇到就中止, 不返回. */
-[[noreturn]] inline void throw_not_implemented(const std::string& what) {
+[[noreturn]] inline void TODO(const std::string& what) {
     throw NotImplemented(what);
 }

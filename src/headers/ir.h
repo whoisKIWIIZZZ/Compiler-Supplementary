@@ -105,6 +105,7 @@ struct Module {
 
 // ---------------------------------------------------------------- 创建
 
+// 建一个空模块. irgen 的 generate_ir 开头调用.
 Module* new_module();
 // 在 m 里加一个函数. param_names 是形参名 (会成为 ARG 的名字); is_declare 为 true 表示外部函数.
 Function* add_function(Module* m, string name, IRType ret_type, vector<string> param_names, bool is_declare);

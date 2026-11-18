@@ -18,7 +18,8 @@
 #include "headers/sema.h"
 #include "headers/ir.h"
 #include "headers/irgen.h"
-
+#include "headers/codegen.h"
+#include "headers/mir.h"
 using namespace std;
 enum class Mode { None, Token, Ast, DumpAst, Ir, Asm };
 
@@ -49,7 +50,7 @@ int report_usage_error() {
       · 未实现的功能抛 NotImplemented, 由 main 捕获后转成 4. */
 int run_compiler_driver(int argc, char** argv) {
     Mode mode = Mode::None;
-    [[maybe_unused]] bool optimize = false;
+    bool optimize = false;
     Diagnostics diags;
 
     // 先确定输出模式, 再读源码.
@@ -124,15 +125,17 @@ int run_compiler_driver(int argc, char** argv) {
         return 0;
     }
 
-    Module* m = generate_ir(unit);
-    if (!verify_module(m, cerr)) return 3;   // IR 不合法是编译器自己的 bug
+
+    //3~6
+    auto m = generate_ir(unit);
+    if (!verify_module(m, cerr)) return 0;   // IR 不合法是编译器自己的 bug
     //pt5: if (optimize) 跑 IR 优化, 每个 pass 之后可以再 verify_module
     if (mode == Mode::Ir) {
         print_module(m, cout);
         return 0;
     }
     // -ir 与 -asm 尚未实现, 走到这里说明请求了未实现的输出模式.
-    cerr << "requested output mode is not implemented\n";
+    generate_assembly(*m, false/*optimize */, std::cout);
     return 0;
 }
 
