@@ -124,6 +124,13 @@ int run_compiler_driver(int argc, char** argv) {
         return 0;
     }
 
+    Module* m = generate_ir(unit);
+    if (!verify_module(m, cerr)) return 3;   // IR 不合法是编译器自己的 bug
+    //pt5: if (optimize) 跑 IR 优化, 每个 pass 之后可以再 verify_module
+    if (mode == Mode::Ir) {
+        print_module(m, cout);
+        return 0;
+    }
     // -ir 与 -asm 尚未实现, 走到这里说明请求了未实现的输出模式.
     cerr << "requested output mode is not implemented\n";
     return 0;
