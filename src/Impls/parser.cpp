@@ -90,7 +90,7 @@ class Parser {
     }
 
     /*  期望当前 Token 是指定种类, 是就消费掉并返回 true.
-        不是则记一条报错并返回 false, 不消费 Token, 要不要同步由调用方决定. */
+        不是则记一条报错并返回 false 且不消费 Token */
     bool expect(TokKind kind, const string& message) {
         if (match(kind)) {
             return true;
@@ -107,9 +107,7 @@ class Parser {
                 break;
             }
 
-            const bool at_boundary = kind(TokKind::Semicolon) || kind(TokKind::RBrace) ||
-                                     kind(TokKind::KwIf) || kind(TokKind::KwWhile) ||
-                                     kind(TokKind::KwReturn);
+            const bool at_boundary = kind(TokKind::Semicolon) || kind(TokKind::RBrace) || kind(TokKind::KwIf) || kind(TokKind::KwWhile) || kind(TokKind::KwReturn);
             if (at_boundary) {
                 break;
             }
@@ -152,13 +150,11 @@ class Parser {
         }
     }
 
-    /*  解析一个函数定义: 返回类型 名字 ( 形参表 ) 语句块.
-        返回类型不是 int 或 void 时按 int 处理, 名字缺失时留空, 两种情况都记报错.
-        有错也返回一个 Func, 由调用方看 diags 决定是否使用. */
+    /*  解析一个函数定义: 返回类型 名字 ( 形参表 ) 语句块. */
     Func* parse_function() {
         const Token& type_tok = consume();
         auto* fn = new Func;
-        fn->return_type = (type_tok.kind == TokKind::KwVoid ? Type::VOID : Type::INT);
+        fn->return_type = (type_tok.kind == TokKind::KwVoid ? Type::VOID : Type::INT); // 返回值类型
         fn->loc = type_tok.loc;
 
         if (kind(TokKind::Ident)) {
@@ -166,28 +162,27 @@ class Parser {
             fn->name = name.lexeme;
             fn->loc = name.loc;
         } else {
-            error("Lack of function name");
+            error("Lack of function name"); // 函数名。找不到就留空
         }
 
         expect(TokKind::LParen, "Lack of '('");
         if (!kind(TokKind::RParen)) {
-            parse_params(fn->params);
+            parse_params(fn->params); // 解析参数直到发现右括号
         }
         expect(TokKind::RParen, "Lack of ')'");
-        fn->body = parse_state();
+        fn->body = parse_state(); // Stmt
         return fn;
     }
 
-    /*  解析形参表并把每个形参追加到 params. 形参一律是 int 加名字, 逗号分隔.*/
+    /*  解析形参表并把每个形参追加到 params. 形参是 int 加名字, 逗号分隔.*/
     void parse_params(vector<Parameter>& params) {
         while (!kind(TokKind::RParen) && !kind(TokKind::LBrace) && !kind(TokKind::Eof)) {
             if (!kind(TokKind::KwInt)) {
                 error("Lack of 'int'");
-                while (!kind(TokKind::Comma) && !kind(TokKind::RParen) && !kind(TokKind::LBrace) &&
-                       !kind(TokKind::Eof)) {
-                    consume();
+                while (!kind(TokKind::Comma) && !kind(TokKind::RParen) && !kind(TokKind::LBrace) && !kind(TokKind::Eof)) {
+                    consume(); // 遇到逗号说明坏参数结束了
                 }
-                if (!match(TokKind::Comma)) {
+                if (!match(TokKind::Comma)) { // 遇到 )  {  EOF：整个参数列表结束了，break 退出
                     break;
                 }
                 continue;
@@ -205,13 +200,13 @@ class Parser {
             }
             if (!match(TokKind::Comma)) {
                 break;
-            }
+            } // 没有逗号，说明参数列表结束了
         }
     }
 
-    /*  解析一个语句块 { 语句* }, 返回 BLOCK 节点并记下 '}' 的位置.
-        缺左花括号时报错并返回空块; 缺右花括号时报错, 用当前 Token 的位置填
-        right_brace_loc. */
+    /*  Block -> '{' Statement* '}'
+        返回 BLOCK 节点并记下 '}' 的位置.
+        缺左花括号时报错并返回空块; 缺右花括号时报错, 用当前 Token 的位置填 right_brace_loc. */
     Statement* parse_state() {
         if (!kind(TokKind::LBrace)) {
             error("Lack of '{'");
@@ -241,12 +236,12 @@ class Parser {
         return block;
     }
 
-    /*  解析一条语句, 按当前 Token 分派到对应子规则, 都不匹配时当表达式语句处理. */
+    /*  解析单个 Statement, 按当前 Token 分派到对应子规则, 都不匹配时当表达式语句处理. */
     Statement* parse_statement() {
         if (kind(TokKind::LBrace)) {
             return parse_state();
         }
-        if (kind(TokKind::Semicolon)) {
+        if (kind(TokKind::Semicolon)) { // 分号，空语句
             const Token& semi = consume();
             return create_statement_node(StatementKind::EMPTY, semi.loc);
         }
@@ -413,10 +408,9 @@ class Parser {
         输入: 当前 Token, 隐含在 Parser 的状态里.
         过程: 从低优先级到高优先级逐层下降, 每层把文法里的左递归改写成 while 循环.
           · 分层顺序: parse_or, parse_and, parse_rel, parse_add,
-            parse_mul, parse_unary, parse_prim, 越往后结合得越紧.
+            parse_mul, parse_unary, parse_prim
           · 每层先调下一层解出左操作数, 再在循环里看当前 Token 是否属于本层的运算符.
-          · 属于本层就把已经解出的左操作数与新解出的右操作数并成一个新节点, 左操作数换成它.
-            这样结合性自然向左, 不需要显式回退.
+          · 属于本层就把已经解出的左操作数与新解出的右操作数并成一个新节点, 左操作数换成它. 左结合.
           · 任何一层拿到空操作数就停止, 把 nullptr 逐层传回调用方.
         输出: 表达式节点; 解析失败返回 nullptr.
         说明: 本函数只有一行, 要连同上面这条链一起看才算一个完整算法. */
@@ -477,8 +471,7 @@ class Parser {
         Expression* lhs = parse_mul();
         while (lhs && (kind(TokKind::Plus) || kind(TokKind::Minus))) {
             const Token& tok = consume();
-            BinaryOp binary_op =
-                tok.kind == TokKind::Plus ? BinaryOp::ADD : BinaryOp::SUB;
+            BinaryOp binary_op = tok.kind == TokKind::Plus ? BinaryOp::ADD : BinaryOp::SUB;
             Expression* rhs = parse_mul();
             if (!rhs) {
                 break;
@@ -547,16 +540,16 @@ class Parser {
           · 都不是: 报 Lack of expression.
         输出: 表达式节点. 最后一种情况返回 nullptr, 调用方遇空就停止向上构造. */
     Expression* parse_prim() {
-        if (kind(TokKind::IntConst)) {
+        if (kind(TokKind::IntConst)) { // 整数常量
             const Token& tok = consume();
             auto* expr = create_expression_node(ExpKind::NUMBER, tok.loc);
             expr->value = tok.value;
             return expr;
         }
 
-        if (kind(TokKind::Ident)) {
+        if (kind(TokKind::Ident)) { // 标志符
             const Token& name = consume();
-            if (match(TokKind::LParen)) {
+            if (match(TokKind::LParen)) { // 如果有(就是函数调用
                 auto* expr = create_expression_node(ExpKind::CALL, name.loc);
                 expr->name = name.lexeme;
                 if (!kind(TokKind::RParen)) {
@@ -578,12 +571,12 @@ class Parser {
                 return expr;
             }
 
-            auto* expr = create_expression_node(ExpKind::VARIABLE, name.loc);
+            auto* expr = create_expression_node(ExpKind::VARIABLE, name.loc); // 否则是变量
             expr->name = name.lexeme;
             return expr;
         }
 
-        if (match(TokKind::LParen)) {
+        if (match(TokKind::LParen)) { // 如果是(那就是一个新的expr
             Expression* expr = parse_expr();
             expect(TokKind::RParen, "Lack of ')'");
             return expr;
@@ -593,7 +586,7 @@ class Parser {
         return nullptr;
     }
 
-    static Expression* build_binary(BinaryOp op, SourceLoc loc, Expression* lhs,Expression* rhs) {
+    static Expression* build_binary(BinaryOp op, SourceLoc loc, Expression* lhs, Expression* rhs) {
         auto* expr = create_expression_node(ExpKind::BINARY, loc);
         expr->binary_op = op;
         expr->lhs = lhs;
@@ -630,7 +623,6 @@ const char* binary_op_name(BinaryOp op) {
     return "?";
 }
 
-
 // 以下是调试dump.
 /* 把一行节点连同缩进与角色前缀写出去, depth 直接按空格数计, 子层加 2. */
 void print_dump_line(ostream& out, int depth, const string& prefix, const string& content) {
@@ -663,12 +655,8 @@ void dump_expression_tree(const Expression* expr, ostream& out, int depth, const
     switch (expr->kind) {
         case ExpKind::NUMBER: content = "Number " + to_string(expr->value); break;
         case ExpKind::VARIABLE: content = "Variable " + expr->name; break;
-        case ExpKind::UNARY:
-            content = string("Unary ") + unary_op_name(expr->unary_op);
-            break;
-        case ExpKind::BINARY:
-            content = string("Binary ") + binary_op_name(expr->binary_op);
-            break;
+        case ExpKind::UNARY: content = string("Unary ") + unary_op_name(expr->unary_op); break;
+        case ExpKind::BINARY: content = string("Binary ") + binary_op_name(expr->binary_op); break;
         case ExpKind::CALL: content = "Call " + expr->name; break;
     }
     content += ' ' + format_dump_location(expr->loc);
@@ -718,8 +706,7 @@ void dump_statement_tree(const Statement* stmt, ostream& out, int depth, const s
     content += ' ' + format_dump_location(stmt->loc);
     // Block 额外给出 '}' 的位置, "int 函数缺少返回" 按它报错.
     if (stmt->kind == StatementKind::BLOCK) {
-        content +=
-            " end=" + to_string(stmt->rbrace_loc.line) + ':' + to_string(stmt->rbrace_loc.column);
+        content += " end=" + to_string(stmt->rbrace_loc.line) + ':' + to_string(stmt->rbrace_loc.column);
     }
     print_dump_line(out, depth, prefix, content);
 

@@ -80,12 +80,12 @@ bool SemaChecker::declare(const string& name, const Symbol& symbol) {
 */
 void SemaChecker::check_unit(Unit* unit) {
     scopes_.emplace_back();
-    declare("getint",{true, false, Type::INT, 0, {}, {}});//[func,const,type,params,loc,params-val]
-    declare("putint",{true, false, Type::VOID, 1, {}, {}});//这里getint和putint是必要的,因为libctoy.a
+    declare("getint", {true, false, Type::INT, 0, {}, {}});//[func,const,type,params,loc,params-val]
+    declare("putint", {true, false, Type::VOID, 1, {}, {}});//这里getint和putint是必要的,因为libctoy.a
 
     bool has_main = false;
     for (Func* function : unit->funcs) {
-        declare(function->name,{true, false, function->return_type, function->params.size(), function->loc, {}});
+        declare(function->name, {true, false, function->return_type, function->params.size(), function->loc, {}});
 
         if (function->name == "main") {
             has_main = true;
@@ -205,8 +205,7 @@ ExpInfo SemaChecker::check_expression(Expression* node) {
     if (left.type == ValueType::ERROR || right.type == ValueType::ERROR) {
         return {ValueType::ERROR, {}};
     }
-    if ((node->binary_op == BinaryOp::DIV || node->binary_op == BinaryOp::MOD) &&
-        right.constant && *right.constant == 0) {
+    if ((node->binary_op == BinaryOp::DIV || node->binary_op == BinaryOp::MOD) && right.constant && *right.constant == 0) {
         error(node->loc, "constant division or remainder by zero");
         return {ValueType::ERROR, {}};
     }
@@ -247,7 +246,9 @@ ExpInfo SemaChecker::check_expression(Expression* node) {
 /* enter_scope 仅在 block 内还有 {} 包裹的语句时为真, 目的是多开一个独立的作用域.
    例如 int f(int x) { { int x = 1; return x; } }. */
 int SemaChecker::check_statement_block(Statement* node, bool enter_scope) {
-    if (enter_scope) {scopes_.emplace_back(); }
+    if (enter_scope) {
+        scopes_.emplace_back();
+    }
 
     int exits = NEXT;
     for (Statement* child : node->stmts) {
@@ -257,7 +258,9 @@ int SemaChecker::check_statement_block(Statement* node, bool enter_scope) {
         }
     }
 
-    if (enter_scope) {scopes_.pop_back();}
+    if (enter_scope) {
+        scopes_.pop_back();
+    }
 
     return exits;
 }
@@ -280,8 +283,7 @@ int SemaChecker::check_statement(Statement* node) {
         }
         case StatementKind::DECL: {
             // int x [= 1];
-            bool inserted =
-                declare(node->name, {false, node->is_const, Type::INT, 0, node->loc, {}});
+            bool inserted = declare(node->name, {false, node->is_const, Type::INT, 0, node->loc, {}});
 
             if (node->is_const && !node->expr) {
                 error(node->loc, "const requires initializer");
