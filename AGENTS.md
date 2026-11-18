@@ -11,14 +11,12 @@
 ### 分支模型
 
 - `main` 为主干分支，仅接收合并，禁止直接提交代码。
-- 开发分支按阶段建立，命名格式为 `partN-<模块名>`（如 `part1-lexer`、`part2-parser`）；文档与项目配置维护统一使用 `part0-docs` 分支。
 - 开发分支须定期同步主干最新变更：
     ```sh
     git fetch origin && git rebase origin/main
     git push origin <分支名>
     ```
 - 合并至 `main` 分支统一采用非快进合并（`git merge --no-ff`），保留合并节点以明确阶段交付边界。
-- 分支合并前必须满足两项前置条件：本地构建成功，且经过至少一名组员确认。
 - 禁止对已推送到远程的分支执行强制推送（`git push --force`）。
 
 ### 提交信息规范
@@ -28,7 +26,6 @@
 ```
 
 part1: 实现标识符与整型常量的词法扫描
-part1: 修复多行注释跨行时的状态回退缺陷
 docs: 补充 Token 类型名称映射表
 
 ```
@@ -121,21 +118,20 @@ python3 scripts/test.py -token -v --keep # 保留汇编与可执行文件
 
 全项目统一遵循以下命名约定：
 
-| 目标对象                             | 命名形式                          | 示例                                                      |
-| ------------------------------------ | --------------------------------- | --------------------------------------------------------- |
-| 类型名（类、结构体、枚举、类型别名） | `PascalCase`                      | `Token`、`BasicBlock`、`Diagnostics`、`SemaChecker`       |
-| 函数名、变量名、局部对象             | `snake_case`                      | `parse_statement`、`line_number`、`scope`                 |
-| 常量、宏、枚举常量                   | `UPPER_SNAKE_CASE`                | `SEMA_ENABLED`、`MAX_TOKEN_LENGTH`                         |
-| 源文件与头文件                       | `snake_case.h` / `snake_case.cpp` | `token_stream.cpp`、`ast_node.h`                          |
-| 类与结构体的私有成员变量             | 结尾添加下划线 `snake_case_`      | `line_number_`、`source_buffer_`、`scopes_`               |
+| 目标对象                             | 命名形式                          | 示例                                                |
+| ------------------------------------ | --------------------------------- | --------------------------------------------------- |
+| 类型名（类、结构体、枚举、类型别名） | `PascalCase`                      | `Token`、`BasicBlock`、`Diagnostics`、`SemaChecker` |
+| 函数名、变量名、局部对象             | `snake_case`                      | `parse_statement`、`line_number`、`scope`           |
+| 常量、宏、枚举常量                   | `UPPER_SNAKE_CASE`                | `SEMA_ENABLED`、`MAX_TOKEN_LENGTH`                  |
+| 源文件与头文件                       | `snake_case.h` / `snake_case.cpp` | `token_stream.cpp`、`ast_node.h`                    |
+| 类与结构体的私有成员变量             | 结尾添加下划线 `snake_case_`      | `line_number_`、`source_buffer_`、`scopes_`         |
 
 查找表等具名常量可用 `snake_case`，例如 `dfa_accepting_kinds`。
 
 命名以可读性为准：函数名要见名知意，变量名保持简洁，不为了省字符牺牲关键信息，也不为了“完整”把短名强行拉长。
 
-- **函数名**：以 2～3 个完整英文单词为主，下划线一般 1 个，最多 2 个；做到仅看函数名即可知道动作、操作对象或前置条件。
-- **普通操作函数**采用 `<动词>_<宾语>[_<限定>]` 结构（例如 `parse_statement`、`scan_next_token`、`skipsth`，而非 `parse`、`scan`、`skip`）。
-- **返回 `bool` 的判断函数**统一以 `is_`、`has_`、`can_`、`should_` 开头（例如 `kind`、`has_errors`、`is_valid_token`）。
+- **函数名**：做到仅看函数名即可知道动作、操作对象或前置条件。**禁止**函数与任何变量名含有**超过1个**下划线。
+- **普通操作函数**采用例如 `parse_statement`、`scan_next_token` 的结构。
 - **变量名**：保持简洁，上下文清楚时允许 `i`、`p`、`l`、`c`、`s`、`n`、`ch`、`st`、`tok`、`loc`、`expr`、`stmt`、`lhs`、`rhs` 等短名；禁止 `tmp`、`res` 这类无信息缩写。
 - **类名须体现具体职责与领域实体**：避免使用 `Manager`、`Helper`、`Handler`、`Processor` 等空泛词汇（例如使用 `SemaChecker`、`SymbolScope`、`AstTypeResolver`，而非 `Checker` 或 `ScopeHelper`）。
 
