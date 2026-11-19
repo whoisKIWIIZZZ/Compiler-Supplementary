@@ -1,0 +1,580 @@
+\documentclass[aspectratio=1610,10pt]{beamer}
+\usepackage{ctex}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usepackage{microtype}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds,shapes.misc}
+
+% ---- 统一配色:深蓝主色 + 青绿强调 + 浅灰底 ----
+\definecolor{NavyMain}{RGB}{24,58,118}
+\definecolor{TealAccent}{RGB}{15,118,110}
+\definecolor{SlateText}{RGB}{45,55,72}
+\definecolor{MutedGray}{RGB}{100,116,139}
+\definecolor{SoftBg}{RGB}{244,247,251}
+\definecolor{CodeBg}{RGB}{248,250,252}
+\definecolor{BorderGray}{RGB}{203,213,225}
+\definecolor{dkgreen}{RGB}{21,128,61}
+\definecolor{mauve}{RGB}{126,34,206}
+
+\setbeamercolor{structure}{fg=NavyMain}
+\setbeamercolor{frametitle}{fg=NavyMain}
+\setbeamercolor{title}{fg=NavyMain}
+\setbeamercolor{normal text}{fg=SlateText}
+\setbeamercolor{alerted text}{fg=TealAccent}
+\setbeamercolor{block title}{bg=NavyMain!10,fg=NavyMain}
+\setbeamercolor{block body}{bg=SoftBg,fg=SlateText}
+
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamerfont{title}{size=\LARGE,series=\bfseries}
+\setbeamerfont{block title}{size=\small,series=\bfseries}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}[circle]
+\setbeamertemplate{enumerate items}[default]
+
+% 顶部极简导航条 + 底部页码
+\setbeamertemplate{headline}{%
+  \begin{beamercolorbox}[wd=\paperwidth,ht=2.4ex,dp=1.0ex,leftskip=1.2em,rightskip=1.2em]{section in head/foot}%
+    \tiny\color{MutedGray}\insertsectionhead\hfill\color{NavyMain!70}ToyC 编译器前端阶段答辩
+  \end{beamercolorbox}%
+  \vspace{-0.2ex}%
+  {\color{BorderGray}\hrule height 0.4pt}%
+}
+\setbeamertemplate{footline}{%
+  \begin{beamercolorbox}[wd=\paperwidth,ht=2.2ex,dp=1.0ex,leftskip=1.2em,rightskip=1.2em]{footline}%
+    \tiny\color{MutedGray}PineappleSnow-III\hfill\insertframenumber\,/\,\inserttotalframenumber
+  \end{beamercolorbox}%
+}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\tcode}[1]{\texttt{\footnotesize #1}}
+
+\tikzset{
+  box/.style={draw=SlateText!70,rounded corners=2.5pt,minimum height=6.2mm,minimum width=10mm,font=\footnotesize,align=center,line width=.55pt,inner sep=3pt},
+  st/.style={box,fill=NavyMain!9,draw=NavyMain!70},
+  tr/.style={box,fill=orange!15,draw=orange!70!black},
+  lr/.style={box,fill=TealAccent!10,draw=TealAccent!70},
+  fx/.style={box,fill=SoftBg,draw=BorderGray},
+  key/.style={box,fill=TealAccent!16,draw=TealAccent,line width=.85pt},
+  ar/.style={-{Stealth[length=1.6mm]},line width=.55pt,draw=SlateText!85},
+  fb/.style={ar,dashed,draw=NavyMain!75},
+  lab/.style={font=\scriptsize,inner sep=1.5pt,text=SlateText},
+}
+
+\lstset{
+  frame=single,
+  rulecolor=\color{BorderGray},
+  backgroundcolor=\color{CodeBg},
+  language=C,
+  aboveskip=2pt,
+  belowskip=2pt,
+  framesep=4pt,
+  showstringspaces=false,
+  columns=flexible,
+  basicstyle={\scriptsize\ttfamily},
+  numbers=none,
+  keywordstyle=\color{NavyMain}\bfseries,
+  commentstyle=\color{dkgreen},
+  stringstyle=\color{mauve},
+  breaklines=true,
+  breakatwhitespace=true,
+  tabsize=2
+}
+
+\title{编译系统实践阶段答辩}
+\subtitle{ToyC 编译器前端设计与实现}
+\author{\texorpdfstring{PineappleSnow-III\\{\small 扶阳 \quad 易守拙 \quad 杨研亮 \quad 张明宇}}{PineappleSnow-III}}
+% \institute{\texorpdfstring{{\footnotesize 仓库分支:\code{main1 @ 835ee6c}}}{main @ 835ee6c}}
+\date{2026年11月22日}
+
+\begin{document}
+
+% ------------------------------------------------------------------
+\begin{frame}[plain]
+    \titlepage
+\end{frame}
+
+% ==================================================================
+\section{项目总览与架构}
+% ==================================================================
+
+\begin{frame}{总览与整体架构}
+    \begin{center}
+        \begin{tikzpicture}[node distance=1.8mm, scale=0.95, transform shape]
+            \node[fx] (src) {\shortstack{源码\\[-1pt]{\tiny stdin}}};
+            \node[st, right=of src] (lex) {\shortstack{词法分析\\[-1pt]{\tiny tokenize}}};
+            \node[fx, right=of lex] (tok) {Token 流};
+            \node[st, right=of tok] (par) {\shortstack{语法分析\\[-1pt]{\tiny parse\_token\_seq}}};
+            \node[fx, right=of par] (ast) {AST};
+            \node[st, right=of ast] (sema) {\shortstack{语义分析\\[-1pt]{\tiny check\_semantics}}};
+            \node[tr, right=of sema] (ir) {\shortstack{IR / 代码生成\\[-1pt]{\tiny 接口骨架待填}}};
+            \draw[ar] (src) -- (lex);
+            \draw[ar] (lex) -- (tok);
+            \draw[ar] (tok) -- (par);
+            \draw[ar] (par) -- (ast);
+            \draw[ar] (ast) -- (sema);
+            \draw[ar, dashed] (sema) -- (ir);
+            \node[lab, below=0.8mm of tok] {\tcode{token.h}};
+            \node[lab, below=0.8mm of ast] {\tcode{ast.h}};
+            \node[lr, below=8.5mm of par, text width=102mm, align=center] (diag)
+                {\code{Diagnostics}(\tcode{diagnostics.h}):统一收集 \tcode{report\_error(loc, msg)} $\to$ \tcode{stdout} 评测输出 / \tcode{stderr}诊断};
+            \draw[fb] (lex.south) -- (lex.south |- diag.north);
+            \draw[fb] (par.south) -- (par.south |- diag.north);
+            \draw[fb] (sema.south) -- (sema.south |- diag.north);
+        \end{tikzpicture}
+    \end{center}
+    \vspace{1mm}
+    \begin{columns}[T,onlytextwidth]
+        \begin{column}{0.56\textwidth}
+            \scriptsize
+            \setlength{\tabcolsep}{4pt}
+            \begin{tabular}{@{}cllc@{}}
+                \toprule
+                阶段 & 分支 & 交付内容 & 状态 \\
+                \midrule
+                1 & \tcode{part1-lexer} & 词法扫描(\tcode{-token}) & \checkmark \\
+                2 & \tcode{part2-parser} & 递归下降与 AST & \checkmark \\
+                2.5 & \tcode{part2-semantic} & 语义检查(选做) & \checkmark \\
+                3 & \tcode{part3-ir} & IR 结构与生成骨架 & \tcode{.h}文件已写 \\
+                4--6 & \tcode{part4..6} & 后端与 \tcode{-opt} 骨架 & \tcode{.h}文件已写 \\
+                \bottomrule
+            \end{tabular}
+        \end{column}
+        \begin{column}{0.41\textwidth}
+            \footnotesize
+            \begin{itemize}
+                \setlength{\itemsep}{3pt}
+                \item \textbf{纯手写 C++17}:不依赖 Flex/Bison/ANTLR,接口与报错粒度完全可控
+                \item \textbf{三头文件}:\tcode{token.h}、\tcode{ast.h}、\tcode{diagnostics.h} 固定接口
+                \item \textbf{前端规模}:词法 445 行,语法 814 行,语义 400 行,接口与驱动 497 行
+            \end{itemize}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==================================================================
+\section{词法分析}
+% ==================================================================
+
+\begin{frame}[fragile]{词法分析:扫描流程,Token}
+    \begin{columns}[T,onlytextwidth]
+        \begin{column}{0.51\textwidth}
+            \begin{center}
+                \begin{tikzpicture}[node distance=3.0mm, scale=0.94, transform shape]
+                    \node[fx, minimum width=52mm] (norm) {\tcode{tokenize}:换行统一为 LF,维护 1-based \tcode{SourceLoc}};
+                    \node[st, below=of norm, minimum width=52mm] (skip) {\tcode{skipsth}:跳过空白、\tcode{//} 行注释、\tcode{/* */} 跨行块注释};
+                    \node[lr, below=of skip, minimum width=52mm] (disp) {\tcode{scan\_next\_token} 按首字符三路分派};
+                    \node[fx, below left=4.5mm and -10mm of disp, minimum width=22mm] (id) {\shortstack{字母/\tcode{\_} $\to$ \tcode{scanid}\\{\tiny 查关键字或 \texttt{Ident}}}};
+                    \node[fx, below=4.5mm of disp, minimum width=19mm] (num) {\shortstack{数字 $\to$ \tcode{scanint}\\{\tiny \texttt{IntConst} 值截断 $2^{31}$}}};
+                    \node[fx, below right=4.5mm and -10mm of disp, minimum width=2mm] (op) {\shortstack{其他 $\to$ DFA\\{\tiny 最长匹配 / UTF-8 恢复}}};
+                    \draw[ar] (norm) -- (skip);
+                    \draw[ar] (skip) -- (disp);
+                    \draw[ar] (disp.south) -- (id.north);
+                    \draw[ar] (disp.south) -- (num.north);
+                    \draw[ar] (disp.south) -- (op.north);
+                \end{tikzpicture}
+            \end{center}
+            \vspace{1mm}
+            \footnotesize
+            \begin{itemize}
+                \setlength{\itemsep}{2pt}
+                \item \textbf{哨兵与过滤}:末尾补 \tcode{Eof} 免越界判空;\tcode{is\_valid\_token} 过滤 \tcode{Error},错误只进 \tcode{Diagnostics}
+                \item \textbf{整型上限取 $2^{31}$}:为 \tcode{-2147483648} 预留正数值部分,避免 \tcode{long long} 累加溢出
+                \item \textbf{UTF-8 错误恢复}:\tcode{char\_length} 消费完整多字节非法字符,单趟推进不卡死
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \footnotesize
+            \textbf{接口约定(\tcode{token.h})}\par\smallskip
+            32 种评测 Token(9 关键字,15 运算符,6 界符,\tcode{Ident},\tcode{IntConst}),输出格式由 \tcode{format\_token} 统一生成.\par\medskip
+            \textbf{输入示例}(\tcode{lexical/l05}):
+            \begin{lstlisting}[language=C,basicstyle={\fontsize{6.1}{7.8}\ttfamily}]
+int _under_score_1(int Mixed_Case, int x2)
+            \end{lstlisting}
+            \vspace{2mm}
+            \textbf{\tcode{-token} 输出}(\tcode{stdout}):
+            \begin{lstlisting}[language={}]
+0:'int':"int"
+1:Ident:"_under_score_1"
+2:'(':"("
+3:'int':"int"
+4:Ident:"Mixed_Case"
+5:',':","
+6:'int':"int"
+7:Ident:"x2"
+8:')':")"
+            \end{lstlisting}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{词法分析:DFA,最长匹配}
+    \begin{center}
+        \begin{tikzpicture}
+            \node[key] (s0) at (0,0) {\shortstack{起点\\[-1pt]{\tiny 状态 0}}};
+            \node[st] (single) at (3.6,2.15) {\tcode{+ - * / \% ( ) \{ \} ; ,}};
+            \draw[ar] (s0.north east) -- node[lab,above,sloped] {单字符接受} (single.west);
+            \node[st] (eq)  at (3.3,1.35)  {\tcode{=} {\tiny\,6}};
+            \node[st] (eqq) at (5.3,1.35)  {\tcode{==} {\tiny\,7}};
+            \node[st] (nt)  at (3.3,0.6)   {\tcode{!} {\tiny\,8}};
+            \node[st] (ne)  at (5.3,0.6)   {\tcode{!=} {\tiny\,9}};
+            \node[st] (lt)  at (3.3,-0.15) {\tcode{<} {\tiny\,10}};
+            \node[st] (le)  at (5.3,-0.15) {\tcode{<=} {\tiny\,11}};
+            \node[st] (gt)  at (3.3,-0.9)  {\tcode{>} {\tiny\,12}};
+            \node[st] (ge)  at (5.3,-0.9)  {\tcode{>=} {\tiny\,13}};
+            \node[fx, dashed, draw=SlateText!80] (am) at (3.3,-1.7) {\tcode{\&} {\tiny\,14}};
+            \node[st] (aa)  at (5.3,-1.7) {\tcode{\&\&} {\tiny\,15}};
+            \node[fx, dashed, draw=SlateText!80] (orp) at (3.3,-2.45) {\tcode{|} {\tiny\,16}};
+            \node[st] (oo)  at (5.3,-2.45) {\tcode{||} {\tiny\,17}};
+            \foreach \a/\b in {eq/eqq, nt/ne, lt/le, gt/ge, am/aa, orp/oo} {
+                \draw[ar] (\a) -- (\b);
+            }
+            \foreach \a in {eq, nt, lt, gt, am, orp} {
+                \draw[ar] (s0) -- (\a);
+            }
+            \node[fx, align=left, anchor=west, text width=56mm, inner sep=6pt] at (6.4,-0.1)
+                {\footnotesize
+                 \textbf{最长匹配轨迹示例}\\[4pt]
+                 \tcode{a<=b} $\to$ 过 10 达 11,输出 \tcode{'<='}\\[3pt]
+                 \tcode{a=b\ } $\to$ 过 6 遇 \tcode{'b'} 得 $-1$,回退为 \tcode{'='}\\[3pt]
+                 \tcode{a\&\&b} $\to$ 过非接受态 14 达 15,输出 \tcode{'\&\&'}\\[3pt]
+                 \tcode{a\&b\ } $\to$ 未达接受态,报 \tcode{illegal character '\&'}\\[5pt]
+                %  {\scriptsize\color{MutedGray} 虚线框为非接受过渡态(\tcode{dfa\_accepting\_kinds} 为 \tcode{Error})}
+                };
+        \end{tikzpicture}
+    \end{center}
+    \vspace{-1mm}
+    \small
+    \begin{itemize}
+        \setlength{\itemsep}{2pt}
+        % \item \textbf{表驱动编码}:\tcode{step\_dfa\_transition(st, ch)} 查转移,\tcode{inline constexpr dfa\_accepting\_kinds[24]} 映射种类 % 我觉得这句话不重要
+        \item \textbf{回退}:推进期间每次落入接受态即快照位置与状态;转移返回 \tcode{-1} 时回退至最后一次接受快照
+    \end{itemize}
+\end{frame}
+
+% ==================================================================
+\section{语法分析}
+% ==================================================================
+
+\begin{frame}[fragile]{语法分析:AST 结构与表达式优先级}
+    \begin{itemize}
+        \item 采用递归下降法生成语法树
+    \end{itemize}
+    \begin{center}
+        \begin{tikzpicture}[node distance=3.4mm]
+            \node[st] (o) {\shortstack{逻辑或\\[-1pt]{\tiny ||}}};
+            \node[st, right=of o] (a) {\shortstack{逻辑与\\[-1pt]{\tiny \&\&}}};
+            \node[st, right=of a] (r) {\shortstack{关系\\[-1pt]{\tiny < > <= >= == !=}}};
+            \node[st, right=of r] (s) {\shortstack{加减\\[-1pt]{\tiny + -}}};
+            \node[st, right=of s] (m) {\shortstack{乘除模\\[-1pt]{\tiny * / \%}}};
+            \node[st, right=of m] (u) {\shortstack{一元\\[-1pt]{\tiny + - !}}};
+            \node[key, right=of u] (p) {\shortstack{基本\\[-1pt]{\tiny 常量 变量 调用 ( )}}};
+            \draw[ar] (o) -- (a);
+            \draw[ar] (a) -- (r);
+            \draw[ar] (r) -- (s);
+            \draw[ar] (s) -- (m);
+            \draw[ar] (m) -- (u);
+            \draw[ar] (u) -- (p);
+            \draw[fb] (p.south) -- ++(0,-4.2mm) -| node[lab,pos=0.25,below] {\tcode{( Expr )} 递归回 \tcode{parse\_expr}} (o.south);
+            \node[lab, above=0.8mm of o] {\tcode{parse\_or}};
+            \node[lab, above=0.8mm of s] {\tcode{parse\_add}};
+            \node[lab, above=0.8mm of p] {\tcode{parse\_prim}};
+        \end{tikzpicture}
+    \end{center}
+    \vspace{1mm}
+    \begin{columns}[T]
+        \begin{column}{0.52\textwidth}
+            \small
+            \begin{itemize}
+                \setlength{\itemsep}{3pt}
+                \item \textbf{双节点 AST(\tcode{ast.h})}:仅 \tcode{Expression}(5 类)与 \tcode{Statement}(10 类),用 \tcode{kind} 分派;不内嵌符号表,与后端解耦
+                \item \textbf{消解左递归}:二元运算层先解左操作数,再用 \tcode{while} 循环迭代合并同级运算符 $\Rightarrow$ 自然无需回溯,左结合地解决递归
+                \item \textbf{一元负号 vs 减法}:同为 \tcode{'-'};\tcode{parse\_unary} 和\tcode{parse\_add} 区分 \tcode{Unary -}和 \tcode{Binary -} . \tcode{Number} 仅存无符号数值
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.45\textwidth}
+            \footnotesize
+            \textbf{input}\\(\tcode{int main() \{
+                        int a = -1 - 2;
+                        return a;
+                        \}}):
+            \begin{lstlisting}[language={}]
+Unit end=2:1
+Func int main @1:5
+Block @1:12 end=1:40
+    Decl int a @1:18
+    Binary - @1:25
+        left: Unary - @1:22
+        Number 1 @1:23
+        right: Number 2 @1:27
+    Return @1:30
+    Variable a @1:37
+            \end{lstlisting}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{语法分析:报错}
+    \begin{columns}[T]
+        \begin{column}{0.54\textwidth}
+            \begin{block}{两级同步策略}
+                \footnotesize
+                \begin{itemize}
+                    \setlength{\itemsep}{2pt}
+                    \item \textbf{语句级 \tcode{sync}}:跳至 \tcode{; \} if while return} 前;若停在 \tcode{;} 则消费它,从下一条语句继续
+                    \item \textbf{顶层 \tcode{sync\_top}}:跳至下一函数声明起点 \tcode{int} / \tcode{void}
+                \end{itemize}
+            \end{block}
+            \begin{block}{防连锁误报与边界保护}
+                \footnotesize
+                \begin{itemize}
+                    \setlength{\itemsep}{2pt}
+                    \item \textbf{\tcode{finish\_statement}}:检查本轮前后的 \tcode{error\_count()},若本轮已报错则直接同步,不连锁补报 \tcode{Lack of ';'}
+                    \item \textbf{多余 \tcode{else}}:报 \tcode{unexpected 'else'} 后继续解析并丢弃后随语句,保持外层花括号配对
+                    \item \textbf{\tcode{while} 缺 \tcode{(}}:不补报 \tcode{)};循环体仅收 \tcode{\{...\}} 或同步,防止吞并后续语句
+                    \item \textbf{防死循环}:单轮位置未推进则强行 \tcode{consume()}
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.43\textwidth}
+            \footnotesize
+            \textbf{错误恢复实测(\tcode{tests/syntax/s05})}\par\smallskip
+            \begin{lstlisting}[language=C]
+int main() {
+    while () { return ; } //两处错误
+    int x = 1;
+    return x;
+}
+            \end{lstlisting}
+            \vspace{1.5mm}
+            \textbf{诊断输出}(\tcode{stdout} / \tcode{stderr}):
+            \begin{lstlisting}[language={}]
+# stdout (-ast)
+reject
+1 Lack of expression
+
+# stderr
+error: 2:12: Lack of expression 
+//注意这里没有对return没有value报错(sync)
+            \end{lstlisting}
+            \vspace{1mm}
+            \scriptsize 即使出错仍返回残缺树结构;下游根据 \tcode{diags.has\_errors()} 决定中止,避免脏树进入语义或 IR 阶段.
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==================================================================
+\section{语义分析}
+% ==================================================================
+
+\begin{frame}{语义分析:作用域符号表}
+    \begin{center}
+        \footnotesize
+        \begin{tabular}{@{}p{2.0cm}p{5.5cm}p{4.8cm}@{}}
+            \toprule
+            类别 & 核心检查项 & 关键规则与定位 \\
+            \midrule
+            声明与作用域 & 同层重声明、未声明引用、变量/函数混用、\tcode{const} 缺初值 & 栈式遮蔽;重声明报后一次,保留原绑定 \\
+            函数与参数 & 按源码序登记、形参重名、实参数量、\tcode{int main()} & 签名先于函数体入表(支持递归、禁前向调用) \\
+            类型检查 & 条件与运算数须为 \tcode{int}、\tcode{void} 作值、\tcode{return} 匹配 & 预置 \tcode{getint()} / \tcode{putint(int)} \\
+            控制与常量 & 循环外 \tcode{break/continue}、常量除零/模零、\tcode{int} 缺返回 & 缺返回报函数体 \tcode{\}},缺 \tcode{main} 报文件末行 \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    \vspace{1mm}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{实现:块级作用域栈(\tcode{sema.cpp})}
+                \footnotesize
+                \begin{itemize}
+                    \setlength{\itemsep}{2pt}
+                    \item 数据结构:\tcode{vector<unordered\_map<string, Symbol>>},由内向外查找
+                    \item 形参与函数体最外层块共用作用域,嵌套 \tcode{\{...\}} 再开新层
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.49\textwidth}
+            \begin{block}{后序求值与错误抑制}
+                \footnotesize
+                \begin{itemize}
+                    \setlength{\itemsep}{2pt}
+                    \item 表达式返回 \tcode{ExpInfo}(\tcode{ValueType} + \tcode{optional<int>}),支持常量折叠与短路定值\\ (\tcode{0\&\&e} / \tcode{1||e})
+                    \item 遇错抑制连锁报错(类似语法分析),同时继续遍历其余操作数与实参
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{语义分析:区分不同的代码出口}
+    \begin{columns}[T]
+        \begin{column}{0.53\textwidth}
+            \small
+            \textbf{结构化出口位集 \tcode{Flow}}\par\smallskip
+            \begin{itemize}
+                \setlength{\itemsep}{3pt}
+                \item 位掩码:\tcode{NEXT=1},\tcode{RETURN=2},\tcode{BREAK=4},\tcode{CONTINUE=8}
+                \begin{itemize}
+                    \item 用位运算可以快速区分不同的出口
+                    \item \tcode{NEXT}:正常执行下一条指令
+                    \item \tcode{RETURN}:函数返回
+                    \item \tcode{BREAK=4},\tcode{CONTINUE=8}只在WHILE内部存在并处理,其他地方直接报错
+                \end{itemize}
+                \item \tcode{if} 合并双分支的出口.
+                \begin{itemize}
+                    \item 对于\tcode{if(x){x++;}else return 0;}的语句,出口就是\tcode{NEXT|RETURN}
+                \end{itemize}
+                % \item \textbf{顺序块}:仅当前导包含 \tcode{NEXT} 时合并子语句出口;不可达语句仍检查名称与类型
+                % \item \textbf{分支与循环}:\tcode{if} 合并双分支(常量条件只留对应分支);\tcode{while} 消费内部 \tcode{BREAK/CONTINUE},向上传递 \tcode{RETURN}
+                \item \textbf{\tcode{BREAK}的作用}:\\
+                      对于 \tcode{while (1) \{ break; return 0; \}},\tcode{return 0} 不可达,但 \tcode{break} 使循环出口含 \tcode{NEXT},从而正确检出“缺少返回”
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            \footnotesize
+            \textbf{诊断示例(\tcode{tests/syntax/m08})}\par\smallskip
+            \begin{lstlisting}[language=C]
+int main() {
+  int x = getint();
+  if (x) return 1;
+}
+            \end{lstlisting}
+            \vspace{1.5mm}
+            \textbf{output}:
+            \begin{lstlisting}[language={}]
+# stdout (-ast)
+reject
+3 int function may exit without returning a value
+
+# stderr 
+error: 4:1: int function may exit without returning a value
+            \end{lstlisting}
+            \vspace{0.5mm}
+            %\scriptsize \tcode{SEMA\_ENABLED} 控制开关;检查器全程只读 AST.
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==================================================================
+\section{测试与可视化工具}
+% ==================================================================
+
+\begin{frame}[fragile]{测试与前端可视化工具}
+    \begin{columns}[T]
+        \begin{column}{0.46\textwidth}
+            \begin{block}{构建与统一测试驱动}
+                \footnotesize
+                \begin{itemize}
+                    \setlength{\itemsep}{2.5pt}
+                    \item \textbf{构建}:\tcode{cmake -S . -B build \&\& cmake --build build}(C++17,\tcode{-Wall -Wextra})
+                    \item \textbf{本地离线评测}:\tcode{python3 scripts/test.py [-token]}
+                    \item \textbf{词法 \tcode{-token}}:\alert{\textbf{30 / 30}} 通过
+                    \item \textbf{语法+语义 \tcode{-ast}}:\alert{\textbf{35 / 35}} 通过
+                \end{itemize}
+            \end{block}
+            \begin{block}{可视化调试工具}
+                \footnotesize
+                \begin{itemize}
+                    \setlength{\itemsep}{2pt}
+                    \item \tcode{-dump-ast}:按缩进、\tcode{@行:列} 与子节点角色打印完整 AST
+                    \item \tcode{scripts/visualize.py}:在 \tcode{localhost:14112} 起本地 Web 调试页,支持模式切换与实时编译
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.51\textwidth}
+            \footnotesize
+            \textbf{Web 可视化界面示意(\tcode{scripts/visualize.py})}\par\smallskip
+            \begin{tikzpicture}[scale=0.93, transform shape]
+                % 外框
+                \draw[rounded corners=4pt, fill=SoftBg, draw=BorderGray, line width=0.8pt] (0,0) rectangle (7.6,5.4);
+                % 顶部工具栏
+                \fill[white] (0.04,4.7) rectangle (7.56,5.36);
+                \draw[BorderGray] (0,4.7) -- (7.6,4.7);
+                \node[anchor=west, font=\tiny\bfseries, text=NavyMain] at (0.14,5.03) {ToyC 前端};
+                \node[draw=BorderGray, rounded corners=2pt, fill=SoftBg, font=\tiny\ttfamily, inner sep=1.8pt] at (3.65,5.03) {-token $|$ -ast $|$ \colorbox{NavyMain}{\color{white}-dump-ast} $|$ -ir $|$ -asm};
+                \node[rounded corners=2pt, fill=NavyMain, text=white, font=\tiny\bfseries, inner sep=2pt] at (6.25,5.03) {编译};
+                \node[anchor=east, font=\tiny, text=dkgreen] at (7.48,5.03) {码 0};
+
+                % 左侧源码窗格
+                \draw[rounded corners=2.5pt, fill=white, draw=BorderGray] (0.15,0.18) rectangle (3.45,4.52);
+                \fill[NavyMain!6] (0.15,4.18) rectangle (3.45,4.52);
+                \draw[BorderGray] (0.15,4.18) -- (3.45,4.18);
+                \node[anchor=west, font=\tiny\bfseries, text=MutedGray] at (0.22,4.35) {源码 \tcode{stdin,Ctrl+Enter}};
+                \node[anchor=north west, align=left, font=\tiny\ttfamily, text=SlateText] at (0.22,4.08)
+                    {int main() \{\\
+                     \ \ int a = -1 - 2;\\
+                     \ \ return a;\\
+                     \}};
+
+                % 右上 stdout
+                \draw[rounded corners=2.5pt, fill=white, draw=BorderGray] (3.62,1.95) rectangle (7.45,4.52);
+                \fill[NavyMain!6] (3.62,4.18) rectangle (7.45,4.52);
+                \draw[BorderGray] (3.62,4.18) -- (7.45,4.18);
+                \node[anchor=west, font=\tiny\bfseries, text=MutedGray] at (3.72,4.35) {标准输出 \tcode{stdout}};
+                \node[anchor=north west, align=left, font=\tiny\ttfamily, text=SlateText] at (3.68,4.10)
+                    {Unit end=2:1\\
+                     Func int main @1:5\\
+                     \ \ Block @1:12 end=1:40\\
+                     \ \ \ \ Decl int a @1:18\\
+                     \ \ \ \ \ \ Binary - @1:25\\
+                     \ \ \ \ \ \ \ \ left: Unary - @1:22\\
+                     \ \ \ \ \ \ \ \ \ \ Number 1 @1:23\\
+                     \ \ \ \ \ \ \ \ right: Number 2 @1:27};
+
+                % 右下 stderr
+                \draw[rounded corners=2.5pt, fill=white, draw=BorderGray] (3.62,0.18) rectangle (7.45,1.80);
+                \fill[NavyMain!6] (3.62,1.46) rectangle (7.45,1.80);
+                \draw[BorderGray] (3.62,1.46) -- (7.45,1.46);
+                \node[anchor=west, font=\tiny\bfseries, text=MutedGray] at (3.72,1.63) {标准错误 \tcode{stderr}};
+                \node[anchor=north west, align=left, font=\tiny\ttfamily, text=red!70!black] at (3.70,1.38)
+                    {(无报错时为空;\\
+                     有错时逐条显示 error: 行:列: 信息)};
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==================================================================
+\section{总结与后续计划}
+% ==================================================================
+
+\begin{frame}{后续开发路线}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{待实现项}
+                \small
+                \begin{itemize}
+                    \setlength{\itemsep}{3pt}
+                    \item \textbf{已完成}:词法分析、语法分析、选做语义分析、统一自动测试与 Web 可视化调试工具
+                    \item \textbf{待实现}:
+                    \begin{itemize}
+                        \footnotesize
+                        \item \tcode{part3-ir}:AST $\to$ LLVM IR 子集生成(\tcode{irgen.cpp})
+                        \item \tcode{part4-codegen}:指令选择、寄存器分配与栈帧落地(\tcode{codegen.cpp})
+                        \item \tcode{part5/6}:\tcode{-opt} 数据流优化与窥孔优化
+                    \end{itemize}
+                    \item \textbf{占位处理}:未实现后端函数由 \tcode{TODO(...)} 抛出 \tcode{NotImplemented}
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.49\textwidth}
+            \begin{block}{接口预留与下一阶段计划}
+                \small
+                \begin{enumerate}
+                    \setlength{\itemsep}{3pt}
+                    \item \textbf{完成 IR 生成(\tcode{part3-ir})}:主干已合入 \tcode{ir.h}、\tcode{ir\_builder.h} 与 \tcode{verify\_module};IR 生成独立维护作用域,不依赖选做语义模块
+                    \item \textbf{完成 RV64GC 汇编(\tcode{part4-codegen})}:主干已预留 \tcode{mir.h} 与 \tcode{codegen.h} 流水线;完成后接入 \tcode{libtoyc.a} + \tcode{qemu-riscv64} 
+                    \item \textbf{接入 \tcode{-opt}}:先保证功能全对,再实现优化内容
+                \end{enumerate}
+            \end{block}
+        \end{column}
+    \end{columns}
+    \vspace{3mm}
+    \begin{center}
+        \small\color{NavyMain}\textbf{}
+    \end{center}
+\end{frame}
+
+\end{document}
