@@ -512,7 +512,7 @@
             <section class="pane source-pane">
                 <div class="pane-head">
                     <span>源码</span>
-                    <span class="hint">stdin · Ctrl+Enter 编译</span>
+                    <span class="hint">自动补全括号 · Ctrl+Enter 编译 · Ctrl+/ 注释</span>
                 </div>
                 <textarea id="source" spellcheck="false" autocomplete="off"
                     placeholder="在此输入 ToyC 源码…"></textarea>
@@ -896,17 +896,377 @@ int main() {
             treeToggle.textContent = treeExpanded ? "全部折叠" : "全部展开";
         });
 
+        const TAB_SIZE = 4;
+        const INDENT = " ".repeat(TAB_SIZE);
+        const AUTO_PAIRS = new Map([
+            ["(", ")"],
+            ["[", "]"],
+            ["{", "}"],
+            ['"', '"'],
+        ]);
+        const AUTO_CLOSERS = new Set(AUTO_PAIRS.values());
+
+        function lineStartAt(text, index) {
+            return text.lastIndexOf("\n", index - 1) + 1;
+        }
+
+        function lineEndAt(text, index) {
+            const next = text.indexOf("\n", index);
+            return next === -1 ? text.length : next;
+        }
+
+        function columnAt(text, index) {
+            // 按 tab-size 展开制表符, 算出光标在行内的列号.
+            const start = lineStartAt(text, index);
+            let column = 0;
+            for (let i = start; i < index; i += 1) {
+                if (text[i] === "\t") {
+                    column += TAB_SIZE - (column % TAB_SIZE);
+                } else {
+                    column += 1;
+                }
+            }
+            return column;
+        }
+
+        function replaceRange(start, end, text, selectStart, selectEnd) {
+            const original = sourceInput.value;
+            const expected = original.slice(0, start) + text + original.slice(end);
+            sourceInput.focus();
+            sourceInput.setSelectionRange(start, end);
+
+            // 优先走 execCommand, 浏览器原生的 Ctrl+Z 才能撤销这些结构化编辑.
+            let applied = false;
+            if (typeof document.execCommand === "function") {
+                try {
+                    applied = text === ""
+                        ? document.execCommand("delete", false)
+                        : document.execCommand("insertText", false, text);
+                } catch (error) {
+                    applied = false;
+                }
+            }
+            // 命令不可用或被拒绝时退回 setRangeText; 它不触发 input, 后面手动持久化.
+            if (!applied || sourceInput.value !== expected) {
+                sourceInput.setRangeText(text, start, end, "end");
+            }
+            if (typeof selectStart === "number") {
+                const head = typeof selectEnd === "number" ? selectEnd : selectStart;
+                sourceInput.setSelectionRange(selectStart, head);
+            }
+            persist();
+        }
+
+        function shouldAutoPair(text, index) {
+            if (index >= text.length) {
+                return true;
+            }
+            // 后面紧跟标识符或运算符时, 补全反而碍事.
+            return /[\s)\]},;]/.test(text[index]);
+        }
+
+        function applyAutoPair(event) {
+            const text = sourceInput.value;
+            const start = sourceInput.selectionStart;
+            const end = sourceInput.selectionEnd;
+            const key = event.key;
+
+            // 输入右半边时, 若右边已经是同一个字符, 光标直接跨过去.
+            if (start === end && AUTO_CLOSERS.has(key) && text[start] === key) {
+                sourceInput.setSelectionRange(start + 1, start + 1);
+                return true;
+            }
+
+            if (!AUTO_PAIRS.has(key)) {
+                return false;
+            }
+            if (start === end && !shouldAutoPair(text, start)) {
+                return false;
+            }
+
+            const closer = AUTO_PAIRS.get(key);
+            if (start !== end) {
+                // 有选区时把选中的整段包起来, 选中状态保持不变.
+                const selected = text.slice(start, end);
+                replaceRange(start, end, key + selected + closer, start + 1, end + 1);
+            } else {
+                replaceRange(start, start, key + closer, start + 1);
+            }
+            return true;
+        }
+
+        function applyPairBackspace() {
+            const text = sourceInput.value;
+            const start = sourceInput.selectionStart;
+            const end = sourceInput.selectionEnd;
+            if (start !== end || start === 0) {
+                return false;
+            }
+            const opener = text[start - 1];
+            const closer = text[start];
+            if (!AUTO_PAIRS.has(opener) || AUTO_PAIRS.get(opener) !== closer) {
+                return false;
+            }
+            // 删掉成对的空括号, 而不是只留下另一半.
+            replaceRange(start - 1, start + 1, "", start - 1);
+            return true;
+        }
+
+        function applyBraceOvertype() {
+            // 在只剩缩进的空行上敲 }, 而下一行已经有补全的 } 时, 直接并过去.
+            const text = sourceInput.value;
+            const start = sourceInput.selectionStart;
+            const end = sourceInput.selectionEnd;
+            if (start !== end) {
+                return false;
+            }
+            const lineStart = lineStartAt(text, start);
+            if (!/^[ \t]*$/.test(text.slice(lineStart, start))) {
+                return false;
+            }
+            const lineEnd = lineEndAt(text, start);
+            if (!/^[ \t]*$/.test(text.slice(start, lineEnd)) || text[lineEnd] !== "\n") {
+                return false;
+            }
+            const nextStart = lineEnd + 1;
+            const nextLine = text.slice(nextStart, lineEndAt(text, nextStart));
+            const match = /^[ \t]*\}/.exec(nextLine);
+            if (!match) {
+                return false;
+            }
+            const braceIndex = nextStart + match[0].length - 1;
+            replaceRange(lineStart, braceIndex, "", lineStart + 1);
+            return true;
+        }
+
+        function applyBraceDedent() {
+            // 在缩进末尾敲 }, 先退一级缩进再插入.
+            const text = sourceInput.value;
+            const start = sourceInput.selectionStart;
+            const end = sourceInput.selectionEnd;
+            if (start !== end) {
+                return false;
+            }
+            const before = text.slice(lineStartAt(text, start), start);
+            if (!/^[ \t]+$/.test(before)) {
+                return false;
+            }
+            let remove = 0;
+            if (before.endsWith("\t")) {
+                remove = 1;
+            } else {
+                const match = / {1,4}$/.exec(before);
+                if (match) {
+                    remove = match[0].length;
+                }
+            }
+            if (remove === 0) {
+                return false;
+            }
+            replaceRange(start - remove, start, "}", start - remove + 1);
+            return true;
+        }
+
+        function applySmartEnter() {
+            const text = sourceInput.value;
+            const start = sourceInput.selectionStart;
+            const end = sourceInput.selectionEnd;
+            const lineStart = lineStartAt(text, start);
+            const indent = /^[ \t]*/.exec(text.slice(lineStart))[0];
+
+            // 光标落在空白的 {} 之间: 展开成三行, 光标停在中间一行.
+            if (start === end && text[start - 1] === "{" && text[start] === "}") {
+                const inner = indent + INDENT;
+                const insertion = "\n" + inner + "\n" + indent;
+                replaceRange(start, end, insertion, start + 1 + inner.length);
+                return;
+            }
+
+            // 行尾是 { 时, 新行多缩进一级.
+            let nextIndent = indent;
+            if (text.slice(lineStart, start).trimEnd().endsWith("{")) {
+                nextIndent += INDENT;
+            }
+            const insertion = "\n" + nextIndent;
+            replaceRange(start, end, insertion, start + insertion.length);
+        }
+
+        function indentSelection() {
+            const text = sourceInput.value;
+            const start = sourceInput.selectionStart;
+            const end = sourceInput.selectionEnd;
+
+            if (start === end) {
+                // 无选区时补到下一个制表位, 不再固定插 4 格.
+                const pad = TAB_SIZE - (columnAt(text, start) % TAB_SIZE);
+                replaceRange(start, start, " ".repeat(pad), start + pad);
+                return;
+            }
+
+            let lastIndex = end;
+            if (text[end - 1] === "\n") {
+                lastIndex = end - 1;
+            }
+            const blockStart = lineStartAt(text, start);
+            const blockEnd = lineEndAt(text, lastIndex);
+            const lines = text.slice(blockStart, blockEnd).split("\n");
+            const newBlock = lines.map((line) => INDENT + line).join("\n");
+            const newEnd = end + INDENT.length * lines.length;
+            replaceRange(blockStart, blockEnd, newBlock, start + INDENT.length, newEnd);
+        }
+
+        function stripIndent(line) {
+            if (line.startsWith("\t")) {
+                return { text: line.slice(1), removed: 1 };
+            }
+            const match = /^ {1,4}/.exec(line);
+            if (match) {
+                return { text: line.slice(match[0].length), removed: match[0].length };
+            }
+            return { text: line, removed: 0 };
+        }
+
+        function outdentSelection() {
+            const text = sourceInput.value;
+            const start = sourceInput.selectionStart;
+            const end = sourceInput.selectionEnd;
+
+            if (start === end) {
+                // 无选区时整行退一级缩进, 光标跟着左移.
+                const lineStart = lineStartAt(text, start);
+                const lineIndent = /^[ \t]*/.exec(text.slice(lineStart))[0];
+                const stripped = stripIndent(lineIndent);
+                if (stripped.removed === 0) {
+                    return;
+                }
+                const newCaret = start - Math.min(stripped.removed, start - lineStart);
+                replaceRange(lineStart, lineStart + stripped.removed, "", newCaret);
+                return;
+            }
+
+            let lastIndex = end;
+            if (text[end - 1] === "\n") {
+                lastIndex = end - 1;
+            }
+            const blockStart = lineStartAt(text, start);
+            const blockEnd = lineEndAt(text, lastIndex);
+            const block = text.slice(blockStart, blockEnd);
+            const lines = block.split("\n");
+            let firstRemoved = 0;
+            let totalRemoved = 0;
+            const newLines = lines.map((line, i) => {
+                const stripped = stripIndent(line);
+                if (i === 0) {
+                    firstRemoved = stripped.removed;
+                }
+                totalRemoved += stripped.removed;
+                return stripped.text;
+            });
+            const newBlock = newLines.join("\n");
+            if (newBlock === block) {
+                return;
+            }
+            const newStart = Math.max(blockStart, start - firstRemoved);
+            const newEnd = Math.max(newStart, end - totalRemoved);
+            replaceRange(blockStart, blockEnd, newBlock, newStart, newEnd);
+        }
+
+        function toggleLineComments() {
+            const text = sourceInput.value;
+            const start = sourceInput.selectionStart;
+            const end = sourceInput.selectionEnd;
+            let lastIndex = end;
+            if (end > start && text[end - 1] === "\n") {
+                lastIndex = end - 1;
+            }
+            const blockStart = lineStartAt(text, start);
+            const blockEnd = lineEndAt(text, lastIndex);
+            const block = text.slice(blockStart, blockEnd);
+            const lines = block.split("\n");
+            const filled = lines.filter((line) => line.trim() !== "");
+            if (filled.length === 0) {
+                // 空行上也要能开始写注释, 插在缩进之后.
+                if (start === end) {
+                    const lineStart = lineStartAt(text, start);
+                    const indent = /^[ \t]*/.exec(text.slice(lineStart))[0];
+                    const insertAt = lineStart + indent.length;
+                    replaceRange(insertAt, insertAt, "// ", insertAt + 3);
+                }
+                return;
+            }
+
+            // 所有非空行都已注释时取消注释, 否则统一加上 //.
+            const commented = filled.every((line) => /^\s*\/\//.test(line));
+            let firstDelta = 0;
+            let totalDelta = 0;
+            const newLines = lines.map((line, i) => {
+                if (line.trim() === "") {
+                    return line;
+                }
+                const changed = commented
+                    ? line.replace(/^(\s*)\/\/ ?/, "$1")
+                    : line.replace(/^(\s*)/, "$1// ");
+                const delta = changed.length - line.length;
+                if (i === 0) {
+                    firstDelta = delta;
+                }
+                totalDelta += delta;
+                return changed;
+            });
+            const newBlock = newLines.join("\n");
+            if (newBlock === block) {
+                return;
+            }
+            const newStart = Math.max(blockStart, start + firstDelta);
+            const newEnd = Math.max(newStart, end + totalDelta);
+            replaceRange(blockStart, blockEnd, newBlock, newStart, newEnd);
+        }
+
         sourceInput.addEventListener("input", persist);
         sourceInput.addEventListener("keydown", (event) => {
+            // 输入法组合期间不碰键盘事件, 否则会打断中文输入.
+            if (event.isComposing) {
+                return;
+            }
+
             if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
                 event.preventDefault();
                 compile();
+                return;
             }
-            if (event.key === "Tab" && !event.shiftKey) {
+            if ((event.ctrlKey || event.metaKey) && event.code === "Slash") {
                 event.preventDefault();
-                sourceInput.setRangeText("    ", sourceInput.selectionStart,
-                    sourceInput.selectionEnd, "end");
-                persist();
+                toggleLineComments();
+                return;
+            }
+            if (event.ctrlKey || event.metaKey || event.altKey) {
+                return;
+            }
+
+            if (event.key === "Tab") {
+                event.preventDefault();
+                if (event.shiftKey) {
+                    outdentSelection();
+                } else {
+                    indentSelection();
+                }
+                return;
+            }
+            if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                applySmartEnter();
+                return;
+            }
+            if (event.key === "Backspace" && applyPairBackspace()) {
+                event.preventDefault();
+                return;
+            }
+            if (applyAutoPair(event)) {
+                event.preventDefault();
+                return;
+            }
+            if (event.key === "}" && (applyBraceOvertype() || applyBraceDedent())) {
+                event.preventDefault();
             }
         });
 
