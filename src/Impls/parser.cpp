@@ -732,7 +732,7 @@ void dump_statement_tree(const Statement* stmt, ostream& out, int depth, const s
             if (stmt->else_stmt) {
                 dump_statement_tree(stmt->else_stmt, out, depth + 2, "else: ");
             } else {
-                print_dump_line(out, depth + 2, "else: ", "<无>");
+                print_dump_line(out, depth + 2, "else: ", "<empty>");
             }
             break;
         case StatementKind::WHILE:

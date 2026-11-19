@@ -153,7 +153,7 @@ Statement* create_statement_node(StatementKind kind, SourceLoc loc);
         Decl 行给出 const 与 int, Unit 行给出 end= 文件末尾位置,
         Block 行给出 end= '}' 的位置, "int 函数缺少返回" 按它报错.
       · 有角色区分的子节点带前缀: Binary 的 left:/right:, Call 的 arg0:/arg1:,
-        If 与 While 的 cond:/then:/else:/body:; If 没有 else 时补一行 else: <无>.
+        If 与 While 的 cond:/then:/else:/body:; If 没有 else 时补一行 else: <empty>.
     样例:
       Unit end=6:1
         Func int main @1:1
@@ -164,6 +164,6 @@ Statement* create_statement_node(StatementKind kind, SourceLoc loc);
               cond: Variable i @3:11
               then: Block @3:14 end=5:5
                 Break @4:9
-              else: <无>
+              else: <empty>
     调用前提: 语法无错, 树是完整可用的; 空指针一律按 <null> 占位打印. */
 void dump_syntax_tree(Unit* unit, ostream& out);

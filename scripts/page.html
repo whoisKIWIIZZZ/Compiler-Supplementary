@@ -262,10 +262,48 @@
             max-height: min(80vh, 760px);
         }
 
+        .tree-dialog[open] {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .tree-dialog .dialog-head {
+            flex: 0 0 auto;
+            cursor: move;
+            user-select: none;
+            touch-action: none;
+        }
+
         #tree-view {
+            flex: 1 1 auto;
+            min-height: 0;
             max-height: calc(min(80vh, 760px) - 48px);
             padding: 14px;
             overflow: auto;
+        }
+
+        .tree-dialog.resized #tree-view {
+            max-height: none;
+        }
+
+        .resize-grip {
+            position: absolute;
+            right: 2px;
+            bottom: 2px;
+            z-index: 2;
+            width: 18px;
+            height: 18px;
+            cursor: nwse-resize;
+            touch-action: none;
+            opacity: 0.7;
+            background: repeating-linear-gradient(135deg,
+                    transparent 0 4px,
+                    var(--muted) 4px 5px);
+            clip-path: polygon(100% 0, 100% 100%, 0 100%);
+        }
+
+        .resize-grip:hover {
+            opacity: 1;
         }
 
         .dialog-actions {
@@ -433,6 +471,79 @@
             color: var(--muted);
         }
 
+        .editor {
+            position: relative;
+            flex: 1;
+            min-height: 0;
+        }
+
+        .editor textarea,
+        .editor .highlight {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 12px;
+            border: 0;
+            font: 13px/1.6 var(--mono);
+            tab-size: 4;
+            white-space: pre;
+            overflow-wrap: normal;
+            word-break: normal;
+        }
+
+        .editor .highlight {
+            overflow: hidden;
+            color: var(--text);
+            pointer-events: none;
+        }
+
+        .editor textarea {
+            z-index: 1;
+            overflow: auto;
+            resize: none;
+            outline: none;
+            background: transparent;
+            color: transparent;
+            caret-color: var(--accent);
+        }
+
+        .editor textarea::placeholder {
+            color: var(--muted);
+        }
+
+        .editor textarea::selection {
+            color: transparent;
+            background: rgba(37, 99, 235, 0.22);
+        }
+
+        .tok-keyword {
+            color: #7c3aed;
+            font-weight: 600;
+        }
+
+        .tok-ident {
+            color: #0f766e;
+        }
+
+        .tok-number {
+            color: #b45309;
+        }
+
+        .tok-comment {
+            color: var(--muted);
+            font-style: italic;
+        }
+
+        .tok-op {
+            color: #2563eb;
+        }
+
+        .tok-punc {
+            color: #64748b;
+        }
+
         #stderr {
             color: #b91c1c;
         }
@@ -495,11 +606,9 @@
             </fieldset>
             <button id="build" type="button">构建</button>
             <button id="compile" type="button">编译</button>
-            <button id="dump" type="button" hidden aria-label="可视化语法树"
-                title="可视化语法树 (-dump)">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none"
-                    stroke="currentColor" stroke-width="1.4" stroke-linecap="round"
-                    stroke-linejoin="round" aria-hidden="true">
+            <button id="dump" type="button" hidden aria-label="可视化语法树" title="可视化语法树 (-dump)">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="6" y="1.5" width="4" height="3" rx="1"></rect>
                     <rect x="1.5" y="11.5" width="4" height="3" rx="1"></rect>
                     <rect x="10.5" y="11.5" width="4" height="3" rx="1"></rect>
@@ -512,10 +621,13 @@
             <section class="pane source-pane">
                 <div class="pane-head">
                     <span>源码</span>
-                    <span class="hint">自动补全括号 · Ctrl+Enter 编译 · Ctrl+/ 注释</span>
+                    <span class="hint">Ctrl+Enter 编译 · Ctrl+/ 注释</span>
                 </div>
-                <textarea id="source" spellcheck="false" autocomplete="off"
-                    placeholder="在此输入 ToyC 源码…"></textarea>
+                <div class="editor">
+                    <pre id="highlight" class="highlight" aria-hidden="true"></pre>
+                    <textarea id="source" spellcheck="false" autocomplete="off" wrap="off"
+                        placeholder="在此输入 ToyC 源码…"></textarea>
+                </div>
             </section>
             <div class="right">
                 <section class="pane">
@@ -543,7 +655,7 @@
         <pre id="build-output" data-empty="（无输出）"></pre>
     </dialog>
     <dialog id="tree-dialog" class="popup-dialog tree-dialog" aria-labelledby="tree-title">
-        <div class="dialog-head">
+        <div class="dialog-head" title="按住标题栏拖动窗口">
             <span id="tree-title">语法树</span>
             <span class="dialog-actions">
                 <button id="tree-toggle" type="button">全部折叠</button>
@@ -551,9 +663,11 @@
             </span>
         </div>
         <div id="tree-view"></div>
+        <div id="tree-resize" class="resize-grip" title="拖动调整窗口大小" aria-hidden="true"></div>
     </dialog>
     <script>
         const sourceInput = document.getElementById("source");
+        const highlightView = document.getElementById("highlight");
         const stdoutView = document.getElementById("stdout");
         const stderrView = document.getElementById("stderr");
         const compileButton = document.getElementById("compile");
@@ -564,7 +678,9 @@
         const buildClose = document.getElementById("build-close");
         const dumpButton = document.getElementById("dump");
         const treeDialog = document.getElementById("tree-dialog");
+        const treeHead = treeDialog.querySelector(".dialog-head");
         const treeView = document.getElementById("tree-view");
+        const treeResize = document.getElementById("tree-resize");
         const treeClose = document.getElementById("tree-close");
         const treeToggle = document.getElementById("tree-toggle");
         const statusView = document.getElementById("status");
@@ -651,6 +767,80 @@ int main() {
             }
         }
 
+        const HIGHLIGHT_PATTERN = new RegExp(
+            [
+                "\\/\\/[^\\n]*",
+                "\\/\\*[\\s\\S]*?\\*\\/",
+                "\\b(?:int|void|const|if|else|while|break|continue|return)\\b",
+                "\\b[0-9]+\\b",
+                "[A-Za-z_][A-Za-z0-9_]*",
+                "==|!=|<=|>=|&&|\\|\\|",
+                "[-+*/%<>=!]",
+                "[(){};,]",
+            ].join("|"),
+            "g"
+        );
+
+        function escapeHtml(text) {
+            return text.replace(/[&<>"']/g, (ch) => ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#39;",
+            }[ch]));
+        }
+
+        function tokenKind(token) {
+            if (token.startsWith("//") || token.startsWith("/*")) {
+                return "tok-comment";
+            }
+            if (/^(?:int|void|const|if|else|while|break|continue|return)$/.test(token)) {
+                return "tok-keyword";
+            }
+            if (/^[0-9]+$/.test(token)) {
+                return "tok-number";
+            }
+            if (/^[A-Za-z_]/.test(token)) {
+                return "tok-ident";
+            }
+            if (/^[(){};,]$/.test(token)) {
+                return "tok-punc";
+            }
+            return "tok-op";
+        }
+
+        function highlightSource(text) {
+            const parts = [];
+            let lastIndex = 0;
+            for (const match of text.matchAll(HIGHLIGHT_PATTERN)) {
+                if (match.index > lastIndex) {
+                    parts.push(escapeHtml(text.slice(lastIndex, match.index)));
+                }
+                const token = match[0];
+                const className = tokenKind(token);
+                parts.push(`<span class="${className}">${escapeHtml(token)}</span>`);
+                lastIndex = match.index + token.length;
+            }
+            if (lastIndex < text.length) {
+                parts.push(escapeHtml(text.slice(lastIndex)));
+            }
+            return parts.join("");
+        }
+
+        function syncEditorScroll() {
+            highlightView.scrollTop = sourceInput.scrollTop;
+            highlightView.scrollLeft = sourceInput.scrollLeft;
+        }
+
+        function refreshHighlight() {
+            const text = sourceInput.value;
+            // 末尾补一个空格, 让 pre 与 textarea 的最后一行高度保持一致.
+            const source = text.endsWith("\n") ? text + " " : text;
+            highlightView.innerHTML = highlightSource(source);
+            syncEditorScroll();
+        }
+
         function parseDump(text) {
             // -dump-ast 每行是 "<两空格缩进><可选标签>: <节点描述>", 按缩进还原父子关系.
             const roots = [];
@@ -702,7 +892,7 @@ int main() {
             }
             const text = document.createElement("span");
             text.textContent = node.text;
-            if (node.text === "<无>") {
+            if (node.text === "<empty>") {
                 text.className = "node-empty";
             }
             row.appendChild(text);
@@ -896,6 +1086,130 @@ int main() {
             treeToggle.textContent = treeExpanded ? "全部折叠" : "全部展开";
         });
 
+        let treeDrag = null;
+
+        function startTreeDrag(event) {
+            if (event.button !== 0 || event.target.closest("button")) {
+                return;
+            }
+            const rect = treeDialog.getBoundingClientRect();
+            treeDrag = {
+                pointerId: event.pointerId,
+                offsetX: event.clientX - rect.left,
+                offsetY: event.clientY - rect.top,
+            };
+            // 脱离 dialog 默认的居中定位, 改成固定定位后跟随指针移动.
+            treeDialog.style.position = "fixed";
+            treeDialog.style.margin = "0";
+            treeDialog.style.right = "auto";
+            treeDialog.style.bottom = "auto";
+            treeDialog.style.left = `${rect.left}px`;
+            treeDialog.style.top = `${rect.top}px`;
+            treeDialog.classList.add("dragging");
+            event.preventDefault();
+            treeHead.setPointerCapture(event.pointerId);
+        }
+
+        function moveTreeDrag(event) {
+            if (treeDrag === null || event.pointerId !== treeDrag.pointerId) {
+                return;
+            }
+            const rect = treeDialog.getBoundingClientRect();
+            const margin = 8;
+            const maxLeft = Math.max(margin, window.innerWidth - rect.width - margin);
+            const maxTop = Math.max(margin, window.innerHeight - rect.height - margin);
+            const nextLeft = event.clientX - treeDrag.offsetX;
+            const nextTop = event.clientY - treeDrag.offsetY;
+            const left = Math.min(Math.max(nextLeft, margin), maxLeft);
+            const top = Math.min(Math.max(nextTop, margin), maxTop);
+            treeDialog.style.left = `${left}px`;
+            treeDialog.style.top = `${top}px`;
+        }
+
+        function endTreeDrag(event) {
+            if (treeDrag === null || event.pointerId !== treeDrag.pointerId) {
+                return;
+            }
+            treeDrag = null;
+            treeDialog.classList.remove("dragging");
+            if (treeHead.hasPointerCapture(event.pointerId)) {
+                treeHead.releasePointerCapture(event.pointerId);
+            }
+        }
+
+        treeHead.addEventListener("pointerdown", startTreeDrag);
+        treeHead.addEventListener("pointermove", moveTreeDrag);
+        treeHead.addEventListener("pointerup", endTreeDrag);
+        treeHead.addEventListener("pointercancel", endTreeDrag);
+
+        let treeResizeState = null;
+
+        function startTreeResize(event) {
+            if (event.button !== 0) {
+                return;
+            }
+            const rect = treeDialog.getBoundingClientRect();
+            treeResizeState = {
+                pointerId: event.pointerId,
+                startX: event.clientX,
+                startY: event.clientY,
+                width: rect.width,
+                height: rect.height,
+                left: rect.left,
+                top: rect.top,
+            };
+            // 固定左上角再改宽高, 让右下角跟随指针, 同时便于按视口边界限制尺寸.
+            treeDialog.style.position = "fixed";
+            treeDialog.style.margin = "0";
+            treeDialog.style.right = "auto";
+            treeDialog.style.bottom = "auto";
+            treeDialog.style.left = `${rect.left}px`;
+            treeDialog.style.top = `${rect.top}px`;
+            treeDialog.classList.add("resized");
+            treeDialog.style.width = `${rect.width}px`;
+            treeDialog.style.height = `${rect.height}px`;
+            treeDialog.style.maxWidth = "none";
+            treeDialog.style.maxHeight = "none";
+            event.preventDefault();
+            treeResize.setPointerCapture(event.pointerId);
+        }
+
+        function moveTreeResize(event) {
+            if (treeResizeState === null || event.pointerId !== treeResizeState.pointerId) {
+                return;
+            }
+            const margin = 8;
+            const minWidth = 360;
+            const minHeight = 240;
+            const maxWidth = Math.max(
+                minWidth, window.innerWidth - treeResizeState.left - margin
+            );
+            const maxHeight = Math.max(
+                minHeight, window.innerHeight - treeResizeState.top - margin
+            );
+            const nextWidth = treeResizeState.width + event.clientX - treeResizeState.startX;
+            const nextHeight = treeResizeState.height + event.clientY - treeResizeState.startY;
+            const width = Math.min(Math.max(nextWidth, minWidth), maxWidth);
+            const height = Math.min(Math.max(nextHeight, minHeight), maxHeight);
+            treeDialog.style.width = `${width}px`;
+            treeDialog.style.height = `${height}px`;
+        }
+
+        function endTreeResize(event) {
+            if (treeResizeState === null || event.pointerId !== treeResizeState.pointerId) {
+                return;
+            }
+            treeResizeState = null;
+            if (treeResize.hasPointerCapture(event.pointerId)) {
+                treeResize.releasePointerCapture(event.pointerId);
+            }
+        }
+
+        treeResize.addEventListener("pointerdown", startTreeResize);
+        treeResize.addEventListener("pointermove", moveTreeResize);
+        treeResize.addEventListener("pointerup", endTreeResize);
+        treeResize.addEventListener("pointercancel", endTreeResize);
+
         const TAB_SIZE = 4;
         const INDENT = " ".repeat(TAB_SIZE);
         const AUTO_PAIRS = new Map([
@@ -954,6 +1268,7 @@ int main() {
                 const head = typeof selectEnd === "number" ? selectEnd : selectStart;
                 sourceInput.setSelectionRange(selectStart, head);
             }
+            refreshHighlight();
             persist();
         }
 
@@ -1222,7 +1537,11 @@ int main() {
             replaceRange(blockStart, blockEnd, newBlock, newStart, newEnd);
         }
 
-        sourceInput.addEventListener("input", persist);
+        sourceInput.addEventListener("input", () => {
+            refreshHighlight();
+            persist();
+        });
+        sourceInput.addEventListener("scroll", syncEditorScroll);
         sourceInput.addEventListener("keydown", (event) => {
             // 输入法组合期间不碰键盘事件, 否则会打断中文输入.
             if (event.isComposing) {
@@ -1278,6 +1597,7 @@ int main() {
         });
 
         restore();
+        refreshHighlight();
         updateModeActions();
     </script>
 </body>
