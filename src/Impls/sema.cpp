@@ -7,6 +7,7 @@
 using namespace std;
 enum class ValueType { INT, VOID, ERROR };
 
+/* 语法树上挂载的语义信息节点。编译原理课上讲过。 */
 struct ExpInfo {
     ValueType type = ValueType::INT;
     optional<int> constant;
@@ -54,6 +55,7 @@ void SemaChecker::error(SourceLoc loc, const string& message) {
     }
 }
 
+/* 在从后往前的每一个作用域都寻找指定的name */
 Symbol* SemaChecker::lookup(const string& name) {
     for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
         auto found = scope->find(name);
@@ -65,10 +67,11 @@ Symbol* SemaChecker::lookup(const string& name) {
     return nullptr;
 }
 
+/* 向scope_中注册一个<name,Symbol>，记录这个标志符的各种属性 */
 bool SemaChecker::declare(const string& name, const Symbol& symbol) {
     auto& scope = scopes_.back();
-    if (scope.find(name) != scope.end()) {//重复声明.
-        error(symbol.loc, "duplicate declaration: " + name);
+    if (scope.find(name) != scope.end()) {
+        error(symbol.loc, "duplicate declaration: " + name); // 重复声明了
         return false;
     }
     scope.insert({name, symbol});
@@ -80,11 +83,11 @@ bool SemaChecker::declare(const string& name, const Symbol& symbol) {
 */
 void SemaChecker::check_unit(Unit* unit) {
     scopes_.emplace_back();
-    declare("getint", {true, false, Type::INT, 0, {}, {}});//[func,const,type,params,loc,params-val]
-    declare("putint", {true, false, Type::VOID, 1, {}, {}});//这里getint和putint是必要的,因为libctoy.a
+    declare("getint", {true, false, Type::INT, 0, {}, {}});  // [func,const,type,params,loc,params-val]
+    declare("putint", {true, false, Type::VOID, 1, {}, {}}); // 这里getint和putint是必要的,因为libctoy.a
 
     bool has_main = false;
-    for (Func* function : unit->funcs) {
+    for (Func* function : unit->funcs) { // 一个个处理func，有main就记录
         declare(function->name, {true, false, function->return_type, function->params.size(), function->loc, {}});
 
         if (function->name == "main") {
@@ -94,14 +97,14 @@ void SemaChecker::check_unit(Unit* unit) {
             }
         }
 
-        scopes_.emplace_back();
+        scopes_.emplace_back(); // remark：上面是处理函数名，下面是函数形参和Stmts，所以新开一个scope
         for (const Parameter& p : function->params) {
             declare(p.name, {false, false, Type::INT, 0, p.loc, {}});
         }
 
         return_type_ = function->return_type;
         loop_depth_ = 0;
-        int exits = check_statement_block(function->body, false);
+        int exits = check_statement_block(function->body, false);   // 检查返回值
         if (return_type_ == Type::INT && (exits & NEXT)) {
             error(function->body->rbrace_loc, "int function may exit without returning a value");
         }
@@ -113,6 +116,7 @@ void SemaChecker::check_unit(Unit* unit) {
     }
 }
 
+/* 一个表达式的type必须是int，用于 + - * / if(...) 赋值的右边等。  */
 ExpInfo SemaChecker::require_integer_type(Expression* node) {
     ExpInfo result = check_expression(node);
 
@@ -141,24 +145,24 @@ ExpInfo SemaChecker::check_expression(Expression* node) {
         return {ValueType::INT, node->value};
     }
 
-    if (node->kind == ExpKind::VARIABLE || node->kind == ExpKind::CALL) {
+    if (node->kind == ExpKind::VARIABLE || node->kind == ExpKind::CALL) {   // 变量或者函数调用
         Symbol* symbol = lookup(node->name);
-        bool valid = symbol && symbol->function == (node->kind == ExpKind::CALL);
+        bool valid = symbol && symbol->function == (node->kind == ExpKind::CALL); // 已经声明，且用法和它自己的属性一致（比如没有把函数当变量用）
 
         if (!valid) {
             error(node->loc, "undeclared name or wrong symbol kind: " + node->name);
         }
 
-        if (node->kind == ExpKind::VARIABLE) {
+        if (node->kind == ExpKind::VARIABLE) { // 如果是变量
             if (valid) {
                 return {ValueType::INT, symbol->value};
             }
             return {ValueType::ERROR, {}};
         }
 
-        //function call,处理call的参数
+        // 现在处理call的参数
         bool arguments_valid = true;
-        for (Expression* argument : node->args) {
+        for (Expression* argument : node->args) {   // 循环检查每个实参，如果是void就报错
             ExpInfo info = check_expression(argument);
             if (info.type == ValueType::VOID) {
                 error(node->loc, "argument must have type int");
@@ -184,7 +188,7 @@ ExpInfo SemaChecker::check_expression(Expression* node) {
         return {ValueType::VOID, {}};
     }
 
-    //binary or unary
+    // 现在处理 binary or unary
     ExpInfo left = require_integer_type(node->lhs);
     if (node->kind == ExpKind::UNARY) {
         if (left.constant) {
@@ -206,10 +210,10 @@ ExpInfo SemaChecker::check_expression(Expression* node) {
         return {ValueType::ERROR, {}};
     }
     if ((node->binary_op == BinaryOp::DIV || node->binary_op == BinaryOp::MOD) && right.constant && *right.constant == 0) {
-        error(node->loc, "constant division or remainder by zero");
+        error(node->loc, "constant division or remainder by zero"); // 除0
         return {ValueType::ERROR, {}};
     }
-    if (left.constant && node->binary_op == BinaryOp::AND && !*left.constant) {
+    if (left.constant && node->binary_op == BinaryOp::AND && !*left.constant) { // 能直接算的就直接算
         return {ValueType::INT, 0};
     }
     if (left.constant && node->binary_op == BinaryOp::OR && *left.constant) {

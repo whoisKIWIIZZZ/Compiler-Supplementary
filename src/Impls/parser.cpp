@@ -18,8 +18,7 @@ class Parser {
         输入: 词法阶段产出的 Token 序列, 以 Eof 结尾, 隐含在 Parser 的状态里.
         过程: 反复读函数定义, 直到当前 Token 是 Eof.
           · 当前是 int 或 void 时, 调 parse_function 读一个函数定义, 追加进 functions.
-          · 否则报 Lack of function definition, 再调 sync_top
-            跳到下一个函数定义开头.
+          · 否则报 Lack of function definition, 再调 sync_top 跳到下一个函数定义开头.
           · 用 before 记下本轮起点; 一轮下来位置没前进就强推一个 Token, 避免死循环.
           · 一个函数定义都没读到且还没报过错时, 补报一条 Lack of function definition.
           · 收尾把当前 Token 的位置写进 end_loc, 供语义分析报缺少 main.
