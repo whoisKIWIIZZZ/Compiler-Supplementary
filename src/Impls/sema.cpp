@@ -279,7 +279,9 @@ int SemaChecker::check_statement_block(Statement* node, bool enter_scope) {
     输出: NEXT、RETURN、BREAK、CONTINUE 的出口集合. */
 int SemaChecker::check_statement(Statement* node) {
     switch (node->kind) {
-        case StatementKind::BLOCK: return check_statement_block(node, true);//回去,这就是int f(int x) { { int x = 1; return x; } }
+        // 回去,这就是int f(int x) { { int x = 1; return x; } }
+        // 注意statement是可以产生block的
+        case StatementKind::BLOCK: return check_statement_block(node, true);
         case StatementKind::EMPTY: return NEXT;
         case StatementKind::EXPR: {
             check_expression(node->expr);
@@ -287,24 +289,21 @@ int SemaChecker::check_statement(Statement* node) {
         }
         case StatementKind::DECL: {
             // int x [= 1];
-            bool inserted = declare(node->name, {false, node->is_const, Type::INT, 0, node->loc, {}});
+            bool inserted = declare(node->name, {false, node->is_const, Type::INT, 0, node->loc, {}}); // 当前名字插入 scope_
 
-            if (node->is_const && !node->expr) {
+            if (node->is_const && !node->expr) { // 如果是常量却没有初始化
                 error(node->loc, "const requires initializer");
             }
 
-            if (node->expr) {
-                // 递归检查, int x = 1 + 2; 就处理1+2.
+            if (node->expr) { // 如果是int x; 不会进行到这里。如果是 int x = 1 + 2; 就处理1+2.
                 ExpInfo info = require_integer_type(node->expr);
                 if (inserted && node->is_const && info.type == ValueType::INT) {
                     scopes_.back().at(node->name).value = info.constant;
                 }
             }
-
             return NEXT;
         }
-        case StatementKind::ASSIGN: {
-            // x = x + 2;
+        case StatementKind::ASSIGN: { // 如果是赋值语句，x = x + 2; 分别检查是不是给一个函数名或者常量赋值了
             Symbol* symbol = lookup(node->name);
 
             if (!symbol || symbol->function) {
@@ -317,14 +316,14 @@ int SemaChecker::check_statement(Statement* node) {
             return NEXT;
         }
         case StatementKind::RETURN: {
-            if (return_type_ == Type::VOID) {
+            if (return_type_ == Type::VOID) { // 应该VOID却返回了值。return_type_在check_unit里面每一个函数都改，全局的，像拨动指针
                 if (node->expr) {
                     check_expression(node->expr);
                     error(node->loc, "void function cannot return a value");
                 }
-            } else if (!node->expr) {
+            } else if (!node->expr) { // INT没有返回
                 error(node->loc, "int function must return a value");
-            } else {
+            } else { // INT且带着expr，必须检查这个expr是不是void（比如return一个只返回void的函数）
                 ExpInfo info = check_expression(node->expr);
                 if (info.type == ValueType::VOID) {
                     error(node->loc, "return type mismatch");
@@ -334,7 +333,7 @@ int SemaChecker::check_statement(Statement* node) {
         }
         case StatementKind::BREAK:
         case StatementKind::CONTINUE: {
-            if (!loop_depth_) {
+            if (!loop_depth_) { // loop_depth_也是全局的，检查当前嵌套在几层 while 里，是0则表明不在循环却continue/break
                 error(node->loc, "loop jump outside while");
                 return NEXT;
             }
@@ -343,7 +342,7 @@ int SemaChecker::check_statement(Statement* node) {
             }
             return CONTINUE;
         }
-        case StatementKind::IF: {
+        case StatementKind::IF: { // 去if/else的分支block然后合并
             ExpInfo condition = require_integer_type(node->cond);
             int then_exits = check_statement(node->then_stmt);
 
@@ -352,7 +351,7 @@ int SemaChecker::check_statement(Statement* node) {
                 else_exits = check_statement(node->else_stmt);
             }
 
-            if (condition.constant) {
+            if (condition.constant) { // 常量就不用取或了
                 if (*condition.constant) {
                     return then_exits;
                 }
@@ -372,8 +371,8 @@ int SemaChecker::check_statement(Statement* node) {
                 return NEXT;
             }
 
-            int exits = body_exits & RETURN;
-            if (!condition.constant || (body_exits & BREAK)) {
+            int exits = body_exits & RETURN; // 循环体里 return 的路径会直接离开函数，这个出口要传出去
+            if (!condition.constant || (body_exits & BREAK)) { // 条件不是常量可能根本不进入while；有break可能从循环里面出来
                 exits |= NEXT;
             }
             return exits;
