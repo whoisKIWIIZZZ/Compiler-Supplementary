@@ -30,3 +30,5 @@ slides/*/*.synctex.gz
 slides/*/*.toc
 slides/*/*.vrb
 slides/*/*.xdv
+.DS_Store
+
