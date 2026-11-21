@@ -3,21 +3,36 @@
 #show: whu-report.with(
   school: "武汉大学计算机学院",
   category: "本科生课程设计报告",
-  title: "ToyC 编译器前端: 词法、语法与语义分析",
+  title: [#text(font: "New Computer Modern")[ToyC] 编译器前端:词法,语法与语义分析],
   major: "计算机科学与技术",
   course-name: "编译系统实践",
   instructor: "伍春香",
-  student-id: "2024302092002,2024302183034, 2024300001103,2024302131276",
+  student-id: text(font: "New Computer Modern")[2024302092002,2024302183034, 2024300001103,2024302131276],
   student-name: "扶阳,杨研亮,易守拙,张明宇",
-  semester: "2026-2027-1",
-  deadline: "2026年11月22日",
+  semester: text(font: "New Computer Modern")[2026-2027-1],
+  deadline: text(font: ("New Computer Modern", "Songti SC"))[2026年11月21日],
   grade: false,
   date: "二○二六年十一月",
   show-declaration: true,
+ signature: stack(
+    dir: ltr,
+    spacing: 0.4em,
+    image("./figures/ysz.PNG"),
+    image("./figures/YYL.JPG"),
+    image("./figures/ZMY.PNG"),
+        rotate(-90deg, image("./figures/FY.JPG")),
+  ),
+  mono-font: ("New Computer Modern Mono", "Songti SC"),
+  cn-serif: ("New Computer Modern", "Songti SC"),
+  cn-sans: ("New Computer Modern Sans", "Heiti SC"),
 )
 #set text(lang: "zh", region: "cn")
 #show figure.where(kind: raw): set figure(supplement: [代码])
-
+#show "，": ","
+#show "。": "."
+#show "、": ","
+#show "：": ":"
+#show "；": ";"
 = 实验概述
 
 == 实验目标
@@ -136,17 +151,17 @@
 词法错误不产生 Token, 只记录诊断; 扫描继续进行, 所以一个文件中的所有非法字符都会被报告. `-token` 模式下若存在错误, 先输出 `reject` 与各错误行, 空一行后再输出所有合法 Token:
 
 #figure(
-  ```text
-  reject
-  2 illegal character '$'
-  3 illegal character '#'
-  ...
-  11 illegal character "'"
-  12 illegal character '中'
+```text
+reject
+2 illegal character '$'
+3 illegal character '#'
+...
+11 illegal character "'"
+12 illegal character '中'
 
-  0:'int':"int"
-  1:Ident:"main"
-  ...
+0:'int':"int"
+1:Ident:"main"
+...
   ```,
   caption: [`l30_illegal_everywhere.c` 的词法输出(节选)],
 )
