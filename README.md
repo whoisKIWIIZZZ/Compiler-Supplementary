@@ -66,13 +66,13 @@ python3 scripts/visualize.py
 
 ## Visualization Results
 ### 词法分析演示结果
-![词法分析演示结果](image-1.png)
+![词法分析演示结果](./slides/pre1/image-1.png)
 ### 正确的语法分析演示结果
-![正确的语法分析演示结果](image-2.png)
+![正确的语法分析演示结果](./slides/pre1/image-2.png)
 ### 语法树演示结果
-![语法树演示结果](image-3.png)
+![语法树演示结果](./slides/pre1/image-3.png)
 ### 错误的语法分析演示结果
-![错误的语法分析演示结果](image-4.png)
+![错误的语法分析演示结果](./slides/pre1/image-4.png)
 
 ## Acknowledgement
 
