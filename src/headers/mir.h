@@ -78,7 +78,7 @@ struct Operand {
     Reg reg;               // Reg: 寄存器;  Mem: 基址寄存器
     int64_t imm = 0;  // Imm: 立即数;  Mem / Slot: 偏移
     int slot = -1;         // Slot: MirFunction::stack_slots 的下标, lower_frame 后变成 Mem(sp/s0, 偏移)
-    string name;      // Label: 块标号 (不含函数前缀);  Symbol: 函数名
+    string name;      // Label: 目标块的 Block::label;  Symbol: 函数名
 
     static Operand make_reg(Reg r) { Operand o; o.kind = Kind::Reg; o.reg = r; return o; }
     static Operand make_imm(int64_t v) { Operand o; o.kind = Kind::Imm; o.imm = v; return o; }
@@ -100,10 +100,13 @@ struct Instr {
     bool is_terminator() const;  // 分支、J、RET
 };
 
+/* op 的 ops[0] 是否为目的寄存器: 运算、伪指令与 load 是; store、分支、J、CALL、RET 不是. */
+bool has_dest(MirOpcode op);
+
 // ---------------------------------------------------------------- 块 / 函数 / 模块
 
 struct Block {
-    string label;          // 例 ".Lmain_while.cond"; 入口块的 label 等于函数名
+    string label;          // 例 ".Lmain.while.cond"; 入口块的 label 等于函数名
     list<Instr> instrs;
     vector<Block*> succs;  // 指令选择时填好, 活跃分析用
     vector<Block*> preds;
