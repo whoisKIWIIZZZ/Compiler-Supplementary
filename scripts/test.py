@@ -6,7 +6,8 @@
     -token  词法分析：比较 .token，并检查编译器退出码为 0
     -ast    语法与选做语义：比较 .check-ast 首行与后续行首行号，不判断退出码
     -asm    代码生成：生成汇编，链接 libtoyc.a，用 qemu-riscv64 运行，
-            比较 .out/.exit；performance 用例默认加 -opt
+            比较 .out/.exit；performance 用例默认加 -opt，并与 GCC -O2 基准
+            比较运行时间，按整体加速比（几何平均）给出性能分档
 
 默认情况下，未指定 --compiler 时若找到 CMakeLists.txt 或 Makefile 就自动
 构建（CMake 优先），然后在源码目录、仓库根目录和构建目录中查找编译器。
@@ -26,6 +27,7 @@ import concurrent.futures
 import datetime
 import difflib
 import itertools
+import math
 import os
 import re
 import shlex
@@ -33,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,6 +81,14 @@ SUITE_ORDER = {"functional": 0, "performance": 1}
 
 LINK_FLAGS = ("-march=rv64gc", "-mabi=lp64d", "-nostdlib", "-static")
 
+# GCC 基准编译 ToyC 源码时补上运行时库的声明；ToyC 源码直接调用 getint/putint。
+RUNTIME_PROTOTYPES = "int getint(void);\nvoid putint(int);\n"
+
+# 性能分档：整体加速比 S 的下界 -> 性能项得分比例。按下界从高到低匹配。
+PERF_TIERS = ((0.80, 100), (0.70, 90), (0.50, 80), (0.30, 70), (0.15, 60), (0.0, 40))
+PERF_FULL_POINTS = 7.5
+OFFICIAL_PERF_TIMEOUT = 20.0
+
 
 class DiscoveryError(Exception):
     """测试用例或期望文件配置有误，例如文件缺失、格式错误。"""
@@ -108,6 +119,23 @@ class CaseResult:
     detail: str = ""
     # 附加诊断（例如 -ast 首行匹配但完整输出不同），只写入日志。
     notes: str = ""
+    # 性能用例的计时（结果正确且启用性能评分时才有）。
+    perf: PerfSample | None = None
+
+
+@dataclass
+class PerfSample:
+    """一个性能用例的计时，单位秒，已扣除模拟器启动开销。"""
+
+    student: float
+    reference: float
+    # 原始墙钟时间（未扣开销），用于对照官方时限。
+    student_raw: float
+    note: str = ""
+
+    @property
+    def speedup(self) -> float:
+        return self.reference / self.student
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +154,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             "  python3 scripts/test.py -token          只跑词法\n"
             "  python3 scripts/test.py -asm --no-opt   性能用例也关闭 -opt\n"
             "  python3 scripts/test.py -asm tests/codegen/functional\n"
+            "  python3 scripts/test.py -asm --no-perf-score  只判对错，不跑 GCC 基准\n"
             "  python3 scripts/test.py -token -v --keep\n"
             "\n"
             "退出码：0 全部通过，1 有失败用例，2 构建/配置/工具链错误。\n"
@@ -248,6 +277,23 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--no-opt", dest="opt", action="store_false",
         help="所有 -asm 用例都不传 -opt",
     )
+    perf_group = parser.add_argument_group("性能评分（-asm 的 performance 用例）")
+    perf_group.add_argument(
+        "--no-perf-score", dest="perf_score", action="store_false", default=True,
+        help="不编译 GCC 基准、不计算性能分，只判定结果正确性",
+    )
+    perf_group.add_argument(
+        "--ref-cc", default=os.environ.get("TOYC_REF_CC"),
+        help="编译基准程序的 GCC（默认与 --cc 相同）",
+    )
+    perf_group.add_argument(
+        "--ref-cflags", default="-O2", metavar="选项",
+        help="基准程序的优化选项（默认 -O2）",
+    )
+    perf_group.add_argument(
+        "--perf-overhead", default="auto", metavar="秒|auto",
+        help="每次运行要扣除的模拟器启动开销；auto 用空程序实测（默认），0 表示不扣",
+    )
     run_group.add_argument(
         "--skip-compiler-exit-check", action="store_true",
         help="不检查 -token 编译器的退出码（-ast 始终不检查退出码）",
@@ -299,6 +345,12 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         parser.error("--build-jobs 必须大于等于 0")
     if args.build and args.build_system == "none":
         parser.error("--build 与 --build-system none 不能同时使用")
+    if args.perf_overhead != "auto":
+        try:
+            if float(args.perf_overhead) < 0:
+                raise ValueError
+        except ValueError:
+            parser.error("--perf-overhead 必须是 auto 或非负秒数")
     if args.max_diff_lines < 1:
         parser.error("--max-diff-lines 必须大于等于 1")
     if args.paths and args.mode is None:
@@ -920,6 +972,13 @@ class Runner:
                 die(f"找不到运行时库 libtoyc.a：{self.libtoyc}")
         self.work_root = Path(tempfile.mkdtemp(prefix="toyc-tests-"))
         self._case_ids = itertools.count()
+        # 性能评分: 基准程序按源码缓存, 三组输入共用一个二进制.
+        self.ref_cc: str | None = None
+        self._ref_lock = threading.Lock()
+        self._ref_binaries: dict[Path, tuple[Path | None, str]] = {}
+        self.perf_overhead: float | None = None
+        if needs_toolchain and args.perf_score:
+            self.ref_cc = _which_or_path(args.ref_cc or args.cc, "基准编译器", "--ref-cc")
 
     def cleanup(self) -> None:
         if self.args.keep:
@@ -933,15 +992,18 @@ class Runner:
         if case.mode in ("token", "ast"):
             detail, notes = self._run_frontend(case)
         else:
-            detail = self._run_asm(case)
+            detail, perf = self._run_asm(case)
             notes = ""
-        return CaseResult(
+        result = CaseResult(
             case=case,
             ok=detail is None,
             elapsed=time.perf_counter() - started,
             detail=detail or "",
             notes=notes,
         )
+        if case.mode == "asm":
+            result.perf = perf
+        return result
 
     # -- 前端模式 ---------------------------------------------------------
 
@@ -995,9 +1057,9 @@ class Runner:
         directory.mkdir(parents=True, exist_ok=True)
         return directory
 
-    def _run_asm(self, case: TestCase) -> str | None:
+    def _run_asm(self, case: TestCase) -> tuple[str | None, PerfSample | None]:
         if self.cc is None or self.qemu is None or self.libtoyc is None:
-            return "内部错误：代码生成用例缺少 RISC-V 工具链配置"
+            return "内部错误：代码生成用例缺少 RISC-V 工具链配置", None
         directory = self._case_dir(case)
         source = case.source.read_bytes()
 
@@ -1012,17 +1074,17 @@ class Runner:
             verbose=self.args.verbose,
         )
         if error:
-            return error
+            return error, None
         if compile_result.returncode != 0:
             details = [f"编译失败（-asm 退出码 {compile_result.returncode}）"]
             stderr = _describe_stderr(compile_result.stderr, self.args.max_diff_lines)
             if stderr:
                 details.append(f"stderr：\n{stderr}")
-            return "\n".join(details)
+            return "\n".join(details), None
 
         assembly = compile_result.stdout
         if not assembly.strip():
-            return "编译器没有输出汇编（stdout 为空）"
+            return "编译器没有输出汇编（stdout 为空）", None
         assembly_path = directory / "input.s"
         assembly_path.write_bytes(assembly)
 
@@ -1041,18 +1103,19 @@ class Runner:
             verbose=self.args.verbose,
         )
         if error:
-            return error
+            return error, None
         if link_result.returncode != 0:
             details = [f"链接失败（退出码 {link_result.returncode}）"]
             stderr = _describe_stderr(link_result.stderr, self.args.max_diff_lines)
             if stderr:
                 details.append(f"stderr：\n{stderr}")
-            return "\n".join(details)
+            return "\n".join(details), None
 
         runtime_input = case.stdin_path.read_bytes() if case.stdin_path else b""
         run_timeout = (
             self.args.perf_timeout if case.suite == "performance" else self.args.run_timeout
         )
+        run_started = time.perf_counter()
         run_result, error = run_process(
             [self.qemu, str(binary_path)],
             stdin_bytes=runtime_input,
@@ -1060,8 +1123,9 @@ class Runner:
             cwd=directory,
             verbose=self.args.verbose,
         )
+        student_raw = time.perf_counter() - run_started
         if error:
-            return error
+            return error, None
 
         details: list[str] = []
         if case.expected_exit is not None and run_result.returncode != case.expected_exit:
@@ -1082,7 +1146,109 @@ class Runner:
                 + _describe_stderr(run_result.stderr, self.args.max_diff_lines)
             )
 
-        return "\n".join(details) if details else None
+        if details:
+            return "\n".join(details), None
+
+        perf = None
+        if case.suite == "performance" and self.ref_cc is not None:
+            perf = self._measure_reference(case, runtime_input, run_timeout, student_raw)
+        return None, perf
+
+    # -- 性能评分 ---------------------------------------------------------
+
+    def _timed_run(
+        self, binary: Path, stdin_bytes: bytes, timeout: float, cwd: Path
+    ) -> tuple[subprocess.CompletedProcess[bytes] | None, str | None, float]:
+        started = time.perf_counter()
+        completed, error = run_process(
+            [self.qemu, str(binary)],
+            stdin_bytes=stdin_bytes,
+            timeout=timeout,
+            cwd=cwd,
+            verbose=self.args.verbose,
+        )
+        return completed, error, time.perf_counter() - started
+
+    def _link_reference(self, source: Path, output: Path) -> str | None:
+        """用 GCC 编译 ToyC 源码并链接 libtoyc.a；成功返回 None，否则返回原因。"""
+        header = output.parent / "toyc_runtime.h"
+        header.write_text(RUNTIME_PROTOTYPES, encoding="utf-8")
+        command = [
+            self.ref_cc, *shlex.split(self.args.ref_cflags), *LINK_FLAGS, "-w",
+            "-include", str(header), "-x", "c", str(source), "-x", "none",
+            str(self.libtoyc), "-o", str(output),
+        ]
+        completed, error = run_process(
+            command, timeout=self.args.timeout, verbose=self.args.verbose
+        )
+        if error:
+            return error
+        if completed.returncode != 0:
+            stderr = _describe_stderr(completed.stderr, self.args.max_diff_lines)
+            return f"基准程序编译失败（退出码 {completed.returncode}）：\n{stderr}"
+        return None
+
+    def _calibrate_overhead(self) -> float:
+        """模拟器每次启动的固定开销：空程序跑 5 次取最小值。需持有 _ref_lock。"""
+        if self.args.perf_overhead != "auto":
+            return float(self.args.perf_overhead)
+        directory = self.work_root / "perf_calibrate"
+        directory.mkdir(parents=True, exist_ok=True)
+        source = directory / "empty.c"
+        source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+        binary = directory / "empty"
+        if self._link_reference(source, binary) is not None:
+            return 0.0
+        samples = []
+        for _ in range(5):
+            _, error, elapsed = self._timed_run(binary, b"", self.args.timeout, directory)
+            if error:
+                return 0.0
+            samples.append(elapsed)
+        return min(samples)
+
+    def _reference_binary(self, source: Path) -> tuple[Path | None, str]:
+        """同一源码只编译一次基准程序。返回 (二进制, 失败原因)。"""
+        with self._ref_lock:
+            if self.perf_overhead is None:
+                self.perf_overhead = self._calibrate_overhead()
+            cached = self._ref_binaries.get(source)
+            if cached is not None:
+                return cached
+            directory = self.work_root / f"ref_{len(self._ref_binaries):03d}_{source.stem}"
+            directory.mkdir(parents=True, exist_ok=True)
+            binary = directory / "reference"
+            error = self._link_reference(source, binary)
+            entry = (None, error) if error else (binary, "")
+            self._ref_binaries[source] = entry
+            return entry
+
+    def _measure_reference(
+        self, case: TestCase, stdin_bytes: bytes, timeout: float, student_raw: float
+    ) -> PerfSample | None:
+        """运行 GCC 基准并与学生程序的耗时配对；基准不可用时返回带说明的样本或 None。"""
+        binary, error = self._reference_binary(case.source)
+        if binary is None:
+            print(f"警告：{case.name} 的基准程序不可用：{error}", file=sys.stderr)
+            return None
+        completed, error, reference_raw = self._timed_run(
+            binary, stdin_bytes, timeout, binary.parent
+        )
+        if error:
+            print(f"警告：{case.name} 的基准程序运行失败：{error}", file=sys.stderr)
+            return None
+
+        note = ""
+        if completed.stdout != case.expected_stdout.read_bytes():
+            note = "基准程序输出与 .out 不一致，计时仅供参考"
+
+        # 扣掉模拟器启动开销；至少保留 1 毫秒，避免除零或放大误差。
+        overhead = self.perf_overhead or 0.0
+        student = max(student_raw - overhead, 0.001)
+        reference = max(reference_raw - overhead, 0.001)
+        return PerfSample(
+            student=student, reference=reference, student_raw=student_raw, note=note
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1148,7 +1314,66 @@ def _log_path(args: argparse.Namespace, mode: str) -> Path:
 def _log_result_line(result: CaseResult) -> str:
     elapsed = f" ({result.elapsed:.2f}s)" if result.case.mode == "asm" else ""
     status = "PASS" if result.ok else "FAIL"
-    return f"[{status}] {result.case.name}{elapsed}"
+    line = f"[{status}] {result.case.name}{elapsed}"
+    if result.perf is not None:
+        perf = result.perf
+        line += (
+            f"  学生 {perf.student:.3f}s / GCC {perf.reference:.3f}s"
+            f"  加速比 {perf.speedup:.3f}"
+        )
+    return line
+
+
+def perf_summary(
+    results: Sequence[CaseResult], overhead: float | None
+) -> tuple[list[str], str]:
+    """按课程分档规则汇总性能分：全部性能用例正确才参与分档，S 取加速比几何平均。
+
+    返回 (写进日志的若干行, 打到 stdout 的一行结论)；没有性能用例时都为空。
+    """
+    perf_results = [r for r in results if r.case.mode == "asm" and r.case.suite == "performance"]
+    if not perf_results:
+        return [], ""
+
+    lines = ["性能评分（基准 GCC -O2，整体加速比 S = 各用例 基准耗时/学生耗时 的几何平均）："]
+    if overhead is not None:
+        lines.append(f"  每次运行扣除的模拟器启动开销：{overhead:.3f}s")
+
+    failed = [r for r in perf_results if not r.ok]
+    if failed:
+        headline = f"有 {len(failed)} 个性能用例错误或超时，性能项计 0 分（0.00 / {PERF_FULL_POINTS}）"
+        lines.append(f"  {headline}")
+        return lines, headline
+
+    missing = [r for r in perf_results if r.perf is None]
+    if missing:
+        headline = f"有 {len(missing)} 个性能用例没有基准计时，无法计算性能分（见 stderr 警告）"
+        lines.append(f"  {headline}")
+        return lines, headline
+
+    log_sum = sum(math.log(r.perf.speedup) for r in perf_results)
+    speedup = math.exp(log_sum / len(perf_results))
+    percent = next(p for bound, p in PERF_TIERS if speedup >= bound)
+    points = PERF_FULL_POINTS * percent / 100
+    headline = (
+        f"共 {len(perf_results)} 例，S = {speedup:.3f}，"
+        f"性能项 {percent}%（{points:.2f} / {PERF_FULL_POINTS}）"
+    )
+    lines.append(f"  {headline}")
+
+    slow = [r for r in perf_results if r.perf.student_raw > OFFICIAL_PERF_TIMEOUT]
+    if slow:
+        names = "、".join(r.case.name for r in slow)
+        warning = (
+            f"注意：{len(slow)} 例本地耗时超过官方时限 {OFFICIAL_PERF_TIMEOUT:g} 秒"
+            f"（{names}），官方评测会判超时、性能项计 0 分"
+        )
+        lines.append(f"  {warning}")
+        headline += f"；{len(slow)} 例超过官方 {OFFICIAL_PERF_TIMEOUT:g} 秒时限"
+    notes = [r for r in perf_results if r.perf.note]
+    for r in notes:
+        lines.append(f"  {r.case.name}：{r.perf.note}")
+    return lines, headline
 
 
 def render_log(
@@ -1157,6 +1382,7 @@ def render_log(
     results: Sequence[CaseResult],
     elapsed: float,
     stopped_early: bool,
+    summary: Sequence[str] = (),
 ) -> str:
     """生成单个模式的日志正文；纯文本、不带颜色控制符。"""
     passed = sum(1 for result in results if result.ok)
@@ -1191,6 +1417,9 @@ def render_log(
     lines.append(
         f"汇总：通过 {passed}，失败 {failed}，共 {len(results)}，用时 {elapsed:.2f}s"
     )
+    if summary:
+        lines.append("")
+        lines.extend(summary)
     return "\n".join(lines) + "\n"
 
 
@@ -1201,12 +1430,13 @@ def save_log(
     results: Sequence[CaseResult],
     elapsed: float,
     stopped_early: bool,
+    summary: Sequence[str] = (),
 ) -> Path | None:
     """把某个模式的结果写入固定日志；写失败只在 stderr 提示，不影响评测。"""
     if not args.write_log:
         return None
     path = _log_path(args, mode)
-    text = render_log(mode, compiler, results, elapsed, stopped_early)
+    text = render_log(mode, compiler, results, elapsed, stopped_early, summary)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8", newline="\n") as handle:
@@ -1274,7 +1504,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             stopped_early = args.fail_fast and any(
                 not result.ok for result in results
             )
-            save_log(args, mode, compiler, results, mode_elapsed, stopped_early)
+            summary: list[str] = []
+            if mode == "asm" and args.perf_score:
+                summary, headline = perf_summary(results, runner.perf_overhead)
+                # 性能分是 -asm 的评测结果之一，stdout 只打一行结论，逐例计时见日志。
+                if headline:
+                    print(f"[PERF] {headline}", flush=True)
+            save_log(args, mode, compiler, results, mode_elapsed, stopped_early, summary)
             if stopped_early:
                 break
     finally:

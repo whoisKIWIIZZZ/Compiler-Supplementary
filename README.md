@@ -66,6 +66,10 @@ macOS 没有 `qemu-riscv64` 时, 可以借 Docker Desktop 跑 `-asm` 用例 (需
 python3 scripts/test.py -asm --qemu scripts/qemu-riscv64-docker.sh
 ```
 
+`-asm` 会用同一个 RISC-V GCC 以 `-O2` 编译每个性能用例作为基准, 按课程规则 (各用例加速比的几何平均 S) 给出性能分档:
+stdout 末尾打印一行 `[PERF]` 结论, 逐例耗时写在 `tests/codegen.log`. 加 `--no-perf-score` 可跳过.
+本地计时已扣除模拟器启动开销, 但与官方环境不同, 只能作为参考.
+
 ## Visualize offline
 We support`visualize.py` in browser, and the page prints the whole AST in stdout.
 ```sh
