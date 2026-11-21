@@ -126,16 +126,27 @@ int run_compiler_driver(int argc, char** argv) {
     }
 
 
-    //3~6
-    auto m = generate_ir(unit);
-    if (!verify_module(m, cerr)) return 0;   // IR 不合法是编译器自己的 bug
-    //pt5: if (optimize) 跑 IR 优化, 每个 pass 之后可以再 verify_module
+    // -ir 与 -asm: 源程序有错时不生成代码, 只报诊断.
+    if (diags.has_errors()) {
+        diags.print_human_readable(cerr);
+        return 1;
+    }
+
+    // 第三阶段: AST -> IR.
+    Module* m = generate_ir(unit);
+    if (!verify_module(m, cerr)) {
+        // IR 不合法是编译器自己的 bug.
+        return 1;
+    }
+    // 第五部分: if (optimize) 跑 IR 优化, 每个 pass 之后可以再 verify_module.
     if (mode == Mode::Ir) {
         print_module(m, cout);
         return 0;
     }
-    // -ir 与 -asm 尚未实现, 走到这里说明请求了未实现的输出模式.
-    generate_assembly(*m, false/*optimize */, std::cout);
+
+    // 第四阶段: IR -> RV64GC 汇编. 优化 (第六部分) 还没做, 先固定走基线流水线.
+    (void)optimize;
+    generate_assembly(*m, false, cout);
     return 0;
 }
 
