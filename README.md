@@ -58,7 +58,7 @@ Check `tests/*.log` for logs.
 ## Visualize offline
 We support`visualize.py` in browser, and the page prints the whole AST in stdout.
 ```sh
-python3 scripts/visualize.py   
+python3 scripts/visualize.py
 ```
 每个节点一行,含种类、名称/运算符/常量值与 `@行:列` 位置；Binary 的 `left:`/`right:`、If 的 `cond:`/`then:`/`else:` 等前缀标明子节点角色,Unit 与 Block 行给出 `end=` 位置:
 
@@ -68,13 +68,13 @@ python3 scripts/visualize.py
 
 ### Visualization Results
 #### 词法分析演示结果
-![词法分析演示结果](./slides/pre1/image-1.png)
+![词法分析演示结果](./assets/image-1.png)
 #### 正确的语法分析演示结果
-![正确的语法分析演示结果](./slides/pre1/image-2.png)
+![正确的语法分析演示结果](./assets/image-2.png)
 #### 语法树演示结果
-![语法树演示结果](./slides/pre1/image-3.png)
+![语法树演示结果](./assets/image-3.png)
 #### 错误的语法分析演示结果
-![错误的语法分析演示结果](./slides/pre1/image-4.png)
+![错误的语法分析演示结果](./assets/image-4.png)
 
 ## Acknowledgement
 
