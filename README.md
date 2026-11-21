@@ -60,6 +60,12 @@ python3 scripts/test.py -[token|ast|ir|asm]
 ```
 Check `tests/*.log` for logs.
 
+macOS 没有 `qemu-riscv64` 时, 可以借 Docker Desktop 跑 `-asm` 用例 (需要 `riscv64-unknown-elf-gcc`, 说明见脚本开头):
+
+```sh
+python3 scripts/test.py -asm --qemu scripts/qemu-riscv64-docker.sh
+```
+
 ## Visualize offline
 We support`visualize.py` in browser, and the page prints the whole AST in stdout.
 ```sh
