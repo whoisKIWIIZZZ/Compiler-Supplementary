@@ -62,16 +62,18 @@ python3 scripts/visualize.py
 ```
 每个节点一行,含种类、名称/运算符/常量值与 `@行:列` 位置；Binary 的 `left:`/`right:`、If 的 `cond:`/`then:`/`else:` 等前缀标明子节点角色,Unit 与 Block 行给出 `end=` 位置:
 
+## 阶段展示
+### slides
+[here](./slides/pre1/pre1.pdf)
 
-
-## Visualization Results
-### 词法分析演示结果
+### Visualization Results
+#### 词法分析演示结果
 ![词法分析演示结果](./slides/pre1/image-1.png)
-### 正确的语法分析演示结果
+#### 正确的语法分析演示结果
 ![正确的语法分析演示结果](./slides/pre1/image-2.png)
-### 语法树演示结果
+#### 语法树演示结果
 ![语法树演示结果](./slides/pre1/image-3.png)
-### 错误的语法分析演示结果
+#### 错误的语法分析演示结果
 ![错误的语法分析演示结果](./slides/pre1/image-4.png)
 
 ## Acknowledgement
