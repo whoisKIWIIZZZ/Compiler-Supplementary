@@ -24,6 +24,7 @@
 
 ```
 Compiler-Practice/
+|──
 ├── AGENTS.md                  # 团队协作与代码编程规范
 ├── README.md                  # 项目概述与目录说明
 ├── CMakeLists.txt             # CMake 构建配置文件
@@ -34,8 +35,12 @@ Compiler-Practice/
 ├── grammar/                   # 词法/语法生成器定义文件（.g4 / .l / .y）
 ├── scripts/                   # 构建、自测与结果比对脚本
 ├── tests/                     # 测试用例目录
+├── third_party/               # 外部静态库 （libtoyc.a）
+├── slides/                    # 答辩 ppt
+├── report/                    # 报告
+├── assets/                    # 运行截图
 └── docs/                      # 文档目录
-   ├── course/                 # 课程官方资料与站点镜像（原件不入库）
+   ├── course/                 # 课程官方资料与站点镜像
    └── team/                   # 组内技术文档、规范与决策记录
 
 ```
