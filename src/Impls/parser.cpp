@@ -8,29 +8,7 @@ using namespace std;
 
 Parser::Parser(const vector<Token>& toks, Diagnostics& diags) : toks(toks), diags(diags) {}
 
-Unit* Parser::parse_unit() {
-    auto* unit = new Unit;
-    while (!kind(TokKind::Eof)) {
-        size_t before = pos;
-        if (kind(TokKind::KwInt) || kind(TokKind::KwVoid)) {
-            unit->funcs.push_back(parse_function());
-        } else {
-            error("Lack of function definition");
-            sync_top();
-        }
-        if (pos == before && !kind(TokKind::Eof)) {
-            consume();
-        }
-    }
-
-    if (unit->funcs.empty() && !diags.has_errors()) {
-        error("Lack of function definition");
-    }
-
-    unit->end_loc = cur().loc;
-    return unit;
-}
-
+/*=====================工具函数====================*/
 const Token& Parser::cur() const {
     return toks[pos];
 }
@@ -61,11 +39,6 @@ bool Parser::match(TokKind k) {
     }
     consume();
     return true;
-}
-
-void Parser::error(const string& message) {
-    const Token& now = cur();
-    diags.report_error(now.loc, message);
 }
 
 bool Parser::expect(TokKind kind, const string& message) {
@@ -108,6 +81,11 @@ void Parser::sync_top() {
     }
 }
 
+void Parser::error(const string& message) {
+    const Token& now = cur();
+    diags.report_error(now.loc, message);
+}
+
 size_t Parser::error_count() const {
     return diags.get_all_diagnostics().size();
 }
@@ -119,6 +97,30 @@ void Parser::finish_statement(size_t before) {
     } else if (!expect(TokKind::Semicolon, "Lack of ';'")) {
         sync();
     }
+}
+
+/*=====================解析语句====================*/
+Unit* Parser::parse_unit() {
+    auto* unit = new Unit;
+    while (!kind(TokKind::Eof)) {
+        size_t before = pos;
+        if (kind(TokKind::KwInt) || kind(TokKind::KwVoid)) {
+            unit->funcs.push_back(parse_function());
+        } else {
+            error("Lack of function definition");
+            sync_top();
+        }
+        if (pos == before && !kind(TokKind::Eof)) {
+            consume();
+        }
+    }
+
+    if (unit->funcs.empty() && !diags.has_errors()) {
+        error("Lack of function definition");
+    }
+
+    unit->end_loc = cur().loc;
+    return unit;
 }
 
 Func* Parser::parse_function() {
@@ -355,6 +357,7 @@ Statement* Parser::parse_while() {
     return stmt;
 }
 
+/*=====================解析表达式====================*/
 Statement* Parser::parse_expr_stmt() {
     auto* stmt = create_statement_node(StatementKind::EXPR, cur().loc);
     size_t before = error_count();
@@ -561,6 +564,7 @@ const char* binary_op_name(BinaryOp op) {
     return "?";
 }
 
+/*=====================可视化函数====================*/
 void print_dump_line(ostream& out, int depth, const string& prefix, const string& content) {
     out << string(depth, ' ') << prefix << content << '\n';
 }
