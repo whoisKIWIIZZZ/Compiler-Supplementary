@@ -6,11 +6,11 @@
   title: "ToyC 编译器前端: 词法、语法与语义分析",
   major: "计算机科学与技术",
   course-name: "编译系统实践",
-  instructor: "(待填写)",
-  student-id: "(待填写)",
-  student-name: "易守拙",
+  instructor: "伍春香",
+  student-id: "2024302092002,2024302183034, 2024300001103,2024302131276",
+  student-name: "扶阳,杨研亮,易守拙,张明宇",
   semester: "2026-2027-1",
-  deadline: "2026年11月20日",
+  deadline: "2026年11月22日",
   grade: false,
   date: "二○二六年十一月",
   show-declaration: true,
@@ -35,13 +35,9 @@
     columns: (auto, 1fr, auto),
     align: (center, left, center),
     [*开关*], [*功能*], [*阶段*],
-    [`-token`],
-    [输出 Token 序列; 存在词法错误时先输出 `reject` 与错误行号],
-    [词法],
+    [`-token`], [输出 Token 序列; 存在词法错误时先输出 `reject` 与错误行号], [词法],
 
-    [`-ast`],
-    [输出 `accept`, 或输出 `reject` 与按行号升序排列的错误行],
-    [语法 + 语义],
+    [`-ast`], [输出 `accept`, 或输出 `reject` 与按行号升序排列的错误行], [语法 + 语义],
 
     [`-dump-ast`], [调试模式, 把整棵 AST 连同源码位置缩进打印], [语法],
     [`-ir` / `-asm`], [中间代码 / 目标代码(后续阶段)], [后端],
@@ -192,13 +188,9 @@ AST 只使用两种节点结构体 `Expression` 与 `Statement`, 用 `kind` 字�
     columns: (auto, 1fr, auto),
     align: (center, left, left),
     [*节点*], [*种类*], [*`loc` 取值*],
-    [`Expression`],
-    [`NUMBER VARIABLE UNARY BINARY CALL`],
-    [常量 / 名字 / 运算符 Token],
+    [`Expression`], [`NUMBER VARIABLE UNARY BINARY CALL`], [常量 / 名字 / 运算符 Token],
 
-    [`Statement`],
-    [`BLOCK EMPTY EXPR ASSIGN DECL IF WHILE BREAK CONTINUE RETURN`],
-    [关键字 / 名字 / `{`],
+    [`Statement`], [`BLOCK EMPTY EXPR ASSIGN DECL IF WHILE BREAK CONTINUE RETURN`], [关键字 / 名字 / `{`],
 
     [`Func`], [返回类型、名字、形参表、函数体 `BLOCK`], [函数名],
     [`Unit`], [函数列表与文件末尾位置 `end_loc`], [`Eof`],
@@ -406,9 +398,7 @@ int main() {
     columns: (auto, auto, 1fr),
     align: (left, center, left),
     [*分组*], [*数量*], [*覆盖内容*],
-    [词法 `l01`--`l20`],
-    [20],
-    [关键字、运算符、界符、数字、标识符边界、注释边界、空白、运算符紧邻(最长匹配)等],
+    [词法 `l01`--`l20`], [20], [关键字、运算符、界符、数字、标识符边界、注释边界、空白、运算符紧邻(最长匹配)等],
 
     [词法 `l21`--`l30`],
     [10],
@@ -418,9 +408,7 @@ int main() {
     [14],
     [赋值、分支、循环、函数调用、作用域遮蔽、短路求值、void 函数、多参数、递归、常量循环返回],
 
-    [语法错误 `s01`--`s08`],
-    [8],
-    [缺分号、缺右括号、缺操作数、未闭合块、while 缺条件、错误声明、连续运算符、多余 else],
+    [语法错误 `s01`--`s08`], [8], [缺分号、缺右括号、缺操作数、未闭合块、while 缺条件、错误声明、连续运算符、多余 else],
 
     [语义错误 `m01`--`m13`], [13], [见 @sema-cases 中列出的各类语义错误],
   ),
@@ -443,22 +431,14 @@ python3 scripts/test.py -ast
     columns: (auto, 1fr, auto),
     align: (left, left, left),
     [*用例*], [*输入要点*], [*输出*],
-    [`s01_missing_semicolon`],
-    [第 2 行 `int x = 1` 缺分号],
-    [`reject` / `2 Lack of ';'`],
+    [`s01_missing_semicolon`], [第 2 行 `int x = 1` 缺分号], [`reject` / `2 Lack of ';'`],
 
     [`s04_unclosed_block`], [文件结束前缺 `}`], [`reject` / `3 Lack of '}'`],
-    [`m04_void_value`],
-    [`int value = noop();`],
-    [`4 void expression used as a value`],
+    [`m04_void_value`], [`int value = noop();`], [`4 void expression used as a value`],
 
-    [`m08_missing_return`],
-    [`if (x) return 1;` 后无返回],
-    [`3 int function may exit ...`],
+    [`m08_missing_return`], [`if (x) return 1;` 后无返回], [`3 int function may exit ...`],
 
-    [`m09_const_zero`],
-    [`1 / (x - 2)`, `x` 为常量 2],
-    [`2 constant division ... by zero`],
+    [`m09_const_zero`], [`1 / (x - 2)`, `x` 为常量 2], [`2 constant division ... by zero`],
 
     [`a03_if_else`], [正常的 if/else 程序], [`accept`],
   ),
@@ -497,6 +477,7 @@ python3 scripts/test.py -ast
 - *连锁报错.* 一个缺失的括号或多余的 `else` 会让后续解析全部错位, 刷出一长串错误. 我们通过 panic-mode 同步、"本语句已报错则不再报缺分号"、多余 else 吞掉后续语句, 以及语义阶段的 `ERROR` 类型传播与同行去重解决.
 - *非 ASCII 字符.* 中文字符按字节处理会被报成三个非法字符, 加入 UTF-8 长度判断后整字符消费.
 - *不可达的 return.* 如前文 `m10` 所示, 仅判断"是否有 return"会误判, 最终设计了出口集合分析.
+- *编译器 return 值.* 实验文档中要求编译器在 reject 时返回非零值, 而希冀平台实际评测时要求返回零, 最终以希冀平台评测为准.
 
 == 体会
 
@@ -518,9 +499,7 @@ python3 scripts/test.py -ast
     [`src/headers/diagnostics.h`], [68], [诊断收集与两种输出格式],
     [`src/headers/lexer.h` / `lexer.cpp`], [117 / 325], [词法分析器],
     [`src/headers/ast.h` / `ast.cpp`], [169 / 15], [AST 定义与节点创建],
-    [`src/headers/parser.h` / `parser.cpp`],
-    [18 / 783],
-    [递归下降分析器与 AST 打印],
+    [`src/headers/parser.h` / `parser.cpp`], [18 / 783], [递归下降分析器与 AST 打印],
 
     [`src/headers/sema.h` / `sema.cpp`], [17 / 385], [语义分析],
     [`src/main.cpp`], [149], [编译器驱动],
