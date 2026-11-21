@@ -205,15 +205,20 @@ class Parser {
 
     /*  Block -> '{' Statement* '}'
         返回 BLOCK 节点并记下 '}' 的位置.
-        缺左花括号时报错并返回空块; 缺右花括号时报错, 用当前 Token 的位置填 right_brace_loc. */
+        缺左花括号时报错, 但仍把后面的语句读到 '}' 为止, 避免函数体被当成新的函数定义;
+        缺右花括号时报错, 用当前 Token 的位置填 right_brace_loc. */
     Statement* parse_state() {
-        if (!kind(TokKind::LBrace)) {
+        bool has_open = kind(TokKind::LBrace);
+        if (!has_open) {
             error("Lack of '{'");
-            return create_statement_node(StatementKind::BLOCK, cur().loc);
         }
 
-        const Token& open = consume();
-        auto* block = create_statement_node(StatementKind::BLOCK, open.loc);
+        SourceLoc block_loc = cur().loc;
+        auto* block = create_statement_node(StatementKind::BLOCK, block_loc);
+        if (has_open) {
+            consume();
+        }
+
         while (!kind(TokKind::RBrace) && !kind(TokKind::Eof)) {
             size_t before = pos;
             Statement* stmt = parse_statement();
@@ -230,7 +235,10 @@ class Parser {
             consume();
         } else {
             block->rbrace_loc = cur().loc;
-            error("Lack of '}'");
+            // 左括号本来就缺失时, 只报缺少左括号这一条, 不再补报缺少右括号.
+            if (has_open) {
+                error("Lack of '}'");
+            }
         }
         return block;
     }
