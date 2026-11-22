@@ -3,9 +3,10 @@
 
 在 localhost:14112 上启动一个本地网页, 左侧编辑 ToyC 源码, 右侧上方展示
 编译器的 stdout, 右侧下方展示 stderr. 顶部一行选择输出模式, 构建按钮重新构建,
-编译按钮触发编译, -ast 模式下的树形图标按钮可视化语法树, 窗口可拖动和缩放.
-启动前先构建一次项目, 构建失败则不启动; --no-build 跳过构建. 页面本身放在同目录的
-page.html, 本文件只负责 HTTP 服务与编译器调用.
+编译按钮触发编译, 评测按钮调用 test.py 跑对应模式, -ast 模式下的树形图标按钮
+可视化语法树, 窗口可拖动和缩放. 启动前先构建一次项目, 构建失败则不启动;
+--no-build 跳过构建. 页面本身放在同目录的 page.html, 本文件只负责 HTTP 服务与
+编译器调用.
 
 用法:
     python3 scripts/visualize.py
@@ -41,9 +42,18 @@ MODE_FLAGS = {
 # 语法树可视化不是独立模式, 由 -ast 模式下的 -dump 按钮单独触发.
 DUMP_AST_FLAG = "-dump-ast"
 
+# 评测模式与同目录 test.py 的模式开关对应; -ir 没有对应的测试集.
+TEST_FLAGS = {
+    "token": "-token",
+    "ast": "-ast",
+    "asm": "-asm",
+}
+TEST_SCRIPT = Path(__file__).resolve().parent / "test.py"
+
 MAX_REQUEST_BYTES = 1 << 20
 COMPILE_TIMEOUT_SECONDS = 15.0
 BUILD_TIMEOUT_SECONDS = 600.0
+EVALUATE_TIMEOUT_SECONDS = 1800.0
 
 
 class CompilerServer(ThreadingHTTPServer):
@@ -84,6 +94,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         if path == "/dump":
             self._handle_dump()
             return
+        if path == "/evaluate":
+            self._handle_evaluate()
+            return
         if path != "/compile":
             self._send_json(404, {"error": "not found"})
             return
@@ -115,6 +128,78 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
 
         self._send_json(200, self._run_compiler(source, [DUMP_AST_FLAG]))
+
+    def _handle_evaluate(self) -> None:
+        payload = self._read_payload()
+        if payload is None:
+            return
+
+        mode = payload.get("mode")
+        if not isinstance(mode, str):
+            self._send_json(400, {"error": "mode 必须是字符串"})
+            return
+        if mode not in TEST_FLAGS:
+            self._send_json(400, {"error": f"该模式没有对应的评测: {mode}"})
+            return
+
+        # 评测与构建互斥, 避免测试期间编译器被重新链接.
+        with self.server.build_lock:
+            result = self._run_evaluation(mode)
+        self._send_json(200, result)
+
+    def _run_evaluation(self, mode: str) -> dict[str, object]:
+        started_at = time.perf_counter()
+        if not TEST_SCRIPT.is_file():
+            return self._evaluate_failure(f"找不到评测脚本: {TEST_SCRIPT}", started_at)
+
+        command = [
+            sys.executable,
+            str(TEST_SCRIPT),
+            TEST_FLAGS[mode],
+            "--no-build",
+            "--compiler",
+            str(self.server.compiler_path),
+        ]
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=EVALUATE_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except FileNotFoundError:
+            return self._evaluate_failure(f"找不到评测脚本: {TEST_SCRIPT}", started_at)
+        except subprocess.TimeoutExpired:
+            timeout = EVALUATE_TIMEOUT_SECONDS
+            return self._evaluate_failure(f"评测运行超过 {timeout:.0f} 秒, 已终止", started_at)
+        except OSError as error:
+            return self._evaluate_failure(f"无法启动评测脚本: {error}", started_at)
+
+        elapsed_ms = (time.perf_counter() - started_at) * 1000
+        return {
+            "ok": completed.returncode == 0,
+            "stdout": completed.stdout,
+            "stderr": completed.stderr,
+            "returncode": completed.returncode,
+            "elapsed_ms": round(elapsed_ms, 1),
+            "error": None,
+        }
+
+    @staticmethod
+    def _evaluate_failure(message: str, started_at: float) -> dict[str, object]:
+        elapsed_ms = (time.perf_counter() - started_at) * 1000
+        return {
+            "ok": False,
+            "stdout": "",
+            "stderr": "",
+            "returncode": None,
+            "elapsed_ms": round(elapsed_ms, 1),
+            "error": message,
+        }
 
     def _handle_build(self) -> None:
         with self.server.build_lock:
