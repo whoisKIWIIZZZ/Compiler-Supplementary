@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,7 @@ from typing import Sequence
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BUILD_DIR = REPO_ROOT / "build"
 PAGE_PATH = Path(__file__).resolve().parent / "page.html"
+TESTS_ROOT = REPO_ROOT / "tests"
 
 # 页面上的模式键与编译器命令行开关一一对应.
 MODE_FLAGS = {
@@ -96,6 +98,9 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/evaluate":
             self._handle_evaluate()
+            return
+        if path == "/load-case":
+            self._handle_load_case()
             return
         if path != "/compile":
             self._send_json(404, {"error": "not found"})
@@ -200,6 +205,48 @@ class RequestHandler(BaseHTTPRequestHandler):
             "elapsed_ms": round(elapsed_ms, 1),
             "error": message,
         }
+
+    def _handle_load_case(self) -> None:
+        payload = self._read_payload()
+        if payload is None:
+            return
+
+        name = payload.get("name")
+        if not isinstance(name, str) or not name:
+            self._send_json(400, {"error": "name 必须是非空字符串"})
+            return
+
+        source_path = self._case_source(name)
+        if source_path is None:
+            self._send_json(404, {"error": f"找不到测试用例: {name}"})
+            return
+
+        try:
+            source = source_path.read_text(encoding="utf-8")
+        except OSError as error:
+            self._send_json(500, {"error": f"无法读取测试用例: {error}"})
+            return
+
+        self._send_json(200, {
+            "name": name,
+            "path": str(source_path.relative_to(REPO_ROOT)),
+            "source": source,
+        })
+
+    @staticmethod
+    def _case_source(name: str) -> Path | None:
+        # 性能用例名可能带 .1/.2/.3 输入编号, 源码是不带编号的 .c 文件.
+        candidates = [name]
+        variant = re.match(r"^(.*)\.\d+$", name)
+        if variant:
+            candidates.append(variant.group(1))
+
+        tests_root = TESTS_ROOT.resolve()
+        for candidate in candidates:
+            path = (tests_root / (candidate + ".c")).resolve()
+            if path.is_file() and tests_root in path.parents:
+                return path
+        return None
 
     def _handle_build(self) -> None:
         with self.server.build_lock:
