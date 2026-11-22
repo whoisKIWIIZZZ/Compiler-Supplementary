@@ -137,7 +137,8 @@
             cursor: progress;
         }
 
-        #build {
+        #build,
+        #evaluate {
             border: 1px solid var(--border);
             border-radius: 8px;
             padding: 7px 18px;
@@ -170,7 +171,8 @@
             display: none;
         }
 
-        #build:hover {
+        #build:hover,
+        #evaluate:hover {
             border-color: var(--accent);
             color: var(--accent);
         }
@@ -187,7 +189,8 @@
         }
 
         #build:disabled,
-        #dump:disabled {
+        #dump:disabled,
+        #evaluate:disabled {
             opacity: 0.6;
             cursor: progress;
         }
@@ -242,7 +245,8 @@
             color: var(--accent);
         }
 
-        #build-output {
+        #build-output,
+        #eval-output {
             margin: 0;
             padding: 12px 14px;
             max-height: calc(min(70vh, 640px) - 48px);
@@ -252,7 +256,8 @@
             font: 13px/1.6 var(--mono);
         }
 
-        #build-output:empty::before {
+        #build-output:empty::before,
+        #eval-output:empty::before {
             content: attr(data-empty);
             color: var(--muted);
         }
@@ -606,9 +611,12 @@
             </fieldset>
             <button id="build" type="button">构建</button>
             <button id="compile" type="button">编译</button>
-            <button id="dump" type="button" hidden aria-label="可视化语法树" title="可视化语法树 (-dump)">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"
-                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <button id="evaluate" type="button" hidden>评测</button>
+            <button id="dump" type="button" hidden aria-label="可视化语法树"
+                title="可视化语法树 (-dump)">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none"
+                    stroke="currentColor" stroke-width="1.4" stroke-linecap="round"
+                    stroke-linejoin="round" aria-hidden="true">
                     <rect x="6" y="1.5" width="4" height="3" rx="1"></rect>
                     <rect x="1.5" y="11.5" width="4" height="3" rx="1"></rect>
                     <rect x="10.5" y="11.5" width="4" height="3" rx="1"></rect>
@@ -654,6 +662,13 @@
         </div>
         <pre id="build-output" data-empty="（无输出）"></pre>
     </dialog>
+    <dialog id="eval-dialog" class="popup-dialog" aria-labelledby="eval-title">
+        <div class="dialog-head">
+            <span id="eval-title">评测结果</span>
+            <button id="eval-close" type="button">关闭</button>
+        </div>
+        <pre id="eval-output" data-empty="（无输出）"></pre>
+    </dialog>
     <dialog id="tree-dialog" class="popup-dialog tree-dialog" aria-labelledby="tree-title">
         <div class="dialog-head" title="按住标题栏拖动窗口">
             <span id="tree-title">语法树</span>
@@ -663,7 +678,8 @@
             </span>
         </div>
         <div id="tree-view"></div>
-        <div id="tree-resize" class="resize-grip" title="拖动调整窗口大小" aria-hidden="true"></div>
+        <div id="tree-resize" class="resize-grip"
+            title="拖动调整窗口大小" aria-hidden="true"></div>
     </dialog>
     <script>
         const sourceInput = document.getElementById("source");
@@ -676,6 +692,11 @@
         const buildTitle = document.getElementById("build-title");
         const buildOutput = document.getElementById("build-output");
         const buildClose = document.getElementById("build-close");
+        const evaluateButton = document.getElementById("evaluate");
+        const evalDialog = document.getElementById("eval-dialog");
+        const evalTitle = document.getElementById("eval-title");
+        const evalOutput = document.getElementById("eval-output");
+        const evalClose = document.getElementById("eval-close");
         const dumpButton = document.getElementById("dump");
         const treeDialog = document.getElementById("tree-dialog");
         const treeHead = treeDialog.querySelector(".dialog-head");
@@ -729,11 +750,15 @@ int main() {
             // 构建与编译互斥: 构建可能正在重写编译器可执行文件.
             buildButton.disabled = busy;
             compileButton.disabled = busy;
+            evaluateButton.disabled = busy;
             dumpButton.disabled = busy;
         }
 
+        const TEST_MODES = new Set(["token", "ast", "asm"]);
+
         function updateModeActions() {
             dumpButton.hidden = currentMode() !== "ast";
+            evaluateButton.hidden = !TEST_MODES.has(currentMode());
         }
 
         function persist() {
@@ -1027,6 +1052,65 @@ int main() {
             }
         }
 
+        function showEvaluateResult(mode, ok, data, elapsed) {
+            evalTitle.textContent = `评测结果 · -${mode} · ${ok ? "通过" : "未通过"}`;
+            evalDialog.dataset.state = ok ? "ok" : "error";
+            const parts = [];
+            if (data.error) {
+                parts.push(data.error);
+            }
+            if (data.stdout) {
+                parts.push(data.stdout.trimEnd());
+            }
+            if (data.stderr) {
+                parts.push(data.stderr.trimEnd());
+            }
+            parts.push(`耗时：${elapsed.toFixed(0)} ms`);
+            evalOutput.textContent = parts.join("\n\n");
+            if (!evalDialog.open) {
+                evalDialog.showModal();
+            }
+        }
+
+        async function evaluate() {
+            const mode = currentMode();
+            if (!TEST_MODES.has(mode)) {
+                return;
+            }
+            setBusy(true);
+            setStatus("评测中…", "busy");
+            const startedAt = performance.now();
+            try {
+                const response = await fetch("/evaluate", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ mode }),
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.error || `HTTP ${response.status}`);
+                }
+                const ok = Boolean(data.ok);
+                const elapsed = typeof data.elapsed_ms === "number"
+                    ? data.elapsed_ms
+                    : performance.now() - startedAt;
+                showEvaluateResult(mode, ok, data, elapsed);
+                if (ok) {
+                    setStatus(`评测通过 · ${elapsed.toFixed(0)} ms`, "ok");
+                } else {
+                    setStatus(`评测未通过 · ${elapsed.toFixed(0)} ms`, "error");
+                }
+            } catch (error) {
+                const message = String(error && error.message ? error.message : error);
+                const elapsed = performance.now() - startedAt;
+                showEvaluateResult(mode, false,
+                    { error: message, stdout: "", stderr: "" }, elapsed);
+                setStatus("评测请求失败", "error");
+            } finally {
+                setBusy(false);
+            }
+        }
+
         async function compile() {
             setBusy(true);
             setStatus("编译中…", "busy");
@@ -1064,12 +1148,19 @@ int main() {
 
         buildButton.addEventListener("click", build);
         compileButton.addEventListener("click", compile);
+        evaluateButton.addEventListener("click", evaluate);
         dumpButton.addEventListener("click", dumpTree);
         buildClose.addEventListener("click", () => buildDialog.close());
         buildDialog.addEventListener("click", (event) => {
             // 点击遮罩时事件目标是 dialog 本身; 点内容区则是里面的子元素.
             if (event.target === buildDialog) {
                 buildDialog.close();
+            }
+        });
+        evalClose.addEventListener("click", () => evalDialog.close());
+        evalDialog.addEventListener("click", (event) => {
+            if (event.target === evalDialog) {
+                evalDialog.close();
             }
         });
         treeClose.addEventListener("click", () => treeDialog.close());
