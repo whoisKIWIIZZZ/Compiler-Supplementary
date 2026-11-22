@@ -18,6 +18,7 @@
 #       docker run --privileged --rm tonistiigi/binfmt --install riscv64
 #
 # 常驻容器名为 rvq, 用完可以 docker rm -f rvq 删掉.
+# 环境变量 TOYC_RUN_TIMEOUT (秒) 限制程序在容器内的运行时间, test.py 会自动设置.
 
 if [ $# -lt 1 ]; then
     echo "usage: $0 <riscv64-elf> [args...]" >&2
@@ -30,7 +31,7 @@ image=ubuntu:24.04
 # 容器不在运行就新建一个. 目录按原路径挂进去, 宿主机路径在容器里同样有效.
 if ! docker ps --format '{{.Names}}' | grep -qx "$container"; then
     docker rm -f "$container" >/dev/null 2>&1
-    docker run -d --name "$container" \
+    docker run -d --init --name "$container" \
         -v /private:/private -v /Users:/Users \
         "$image" sleep infinity >/dev/null || exit 125
 fi
@@ -39,4 +40,8 @@ fi
 binary=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")
 shift
 
-exec docker exec -i -w "$(pwd -P)" "$container" "$binary" "$@"
+# test.py 超时只能杀掉 docker 客户端, 容器里的程序要靠 timeout 自己结束.
+# 时限由调用方经 TOYC_RUN_TIMEOUT (秒) 传入, 默认 600 秒兜底.
+limit=${TOYC_RUN_TIMEOUT:-600}
+
+exec docker exec -i -w "$(pwd -P)" "$container" timeout -s KILL "$limit" "$binary" "$@"

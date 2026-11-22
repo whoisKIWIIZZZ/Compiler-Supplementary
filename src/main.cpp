@@ -20,6 +20,7 @@
 #include "headers/irgen.h"
 #include "headers/codegen.h"
 #include "headers/mir.h"
+#include "headers/dce.h"
 using namespace std;
 enum class Mode { None, Token, Ast, DumpAst, Ir, Asm };
 
@@ -138,14 +139,19 @@ int run_compiler_driver(int argc, char** argv) {
         // IR 不合法是编译器自己的 bug.
         return 1;
     }
-    // 第五部分: if (optimize) 跑 IR 优化, 每个 pass 之后可以再 verify_module.
+    // 第五部分: -opt 时跑 IR 优化, 每个 pass 之后再 verify_module 一次.
+    if (optimize) {
+        run_dce(m);
+        if (!verify_module(m, cerr)) {
+            return 1;
+        }
+    }
     if (mode == Mode::Ir) {
         print_module(m, cout);
         return 0;
     }
 
-    // 第四阶段: IR -> RV64GC 汇编. 优化 (第六部分) 还没做, 先固定走基线流水线.
-    (void)optimize;
+    // 第四阶段: IR -> RV64GC 汇编. 目标代码优化 (第六部分) 还没做, 先固定走基线流水线.
     generate_assembly(*m, false, cout);
     return 0;
 }

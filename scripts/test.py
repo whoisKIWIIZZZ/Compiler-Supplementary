@@ -13,7 +13,7 @@
 构建（CMake 优先），然后在源码目录、仓库根目录和构建目录中查找编译器。
 可用 --no-build 跳过构建，或直接用 --compiler 指定已构建的可执行文件。
 
-评测时 stdout 只输出每个用例的 PASS/FAIL；失败详情、完整输出差异、耗时和
+评测时 stdout 只输出每个用例的 PASS/FAIL/TLE（TLE 即运行超时，也算失败）；失败详情、完整输出差异、耗时和
 汇总默认写入 tests/lexical.log、tests/syntax.log、tests/codegen.log，可用
 --log-dir 改目录、--no-log 关闭。构建和工具链信息走 stderr。
 
@@ -88,6 +88,8 @@ RUNTIME_PROTOTYPES = "int getint(void);\nvoid putint(int);\n"
 PERF_TIERS = ((0.80, 100), (0.70, 90), (0.50, 80), (0.30, 70), (0.15, 60), (0.0, 40))
 PERF_FULL_POINTS = 7.5
 OFFICIAL_PERF_TIMEOUT = 20.0
+# 运行超时的失败说明以此开头，据此把用例标为 TLE。
+TLE_PREFIX = "TLE："
 
 
 class DiscoveryError(Exception):
@@ -121,6 +123,8 @@ class CaseResult:
     notes: str = ""
     # 性能用例的计时（结果正确且启用性能评分时才有）。
     perf: PerfSample | None = None
+    # 程序运行超过时限（Time Limit Exceeded）；ok 同时为 False。
+    tle: bool = False
 
 
 @dataclass
@@ -265,8 +269,9 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="单个功能用例的运行超时（默认 60 秒）",
     )
     run_group.add_argument(
-        "--perf-timeout", type=float, default=120.0, metavar="秒",
-        help="单个性能用例的运行超时（默认 120 秒；官方平台为 20 秒）",
+        "--tle", "--perf-timeout", dest="perf_timeout", type=float,
+        default=OFFICIAL_PERF_TIMEOUT, metavar="秒",
+        help="性能用例的运行时限，超过记为 TLE（默认 20 秒，与官方平台一致）",
     )
     opt_group = run_group.add_mutually_exclusive_group()
     opt_group.add_argument(
@@ -551,6 +556,10 @@ def run_process(
     cwd: Path | None = None,
     verbose: bool = False,
 ) -> tuple[subprocess.CompletedProcess[bytes] | None, str | None]:
+    # 模拟器包装脚本（如 scripts/qemu-riscv64-docker.sh）读这个变量，在容器内也设时限，
+    # 否则这里杀掉的只是 docker 客户端，超时的程序会在容器里继续跑。
+    env = dict(os.environ)
+    env["TOYC_RUN_TIMEOUT"] = str(math.ceil(timeout) + 1)
     """执行命令并捕获输出。
 
     成功启动时返回 ``(CompletedProcess, None)``；超时、找不到命令或其他
@@ -570,6 +579,7 @@ def run_process(
             stderr=subprocess.PIPE,
             timeout=timeout,
             cwd=str(cwd) if cwd else None,
+            env=env,
         )
     except subprocess.TimeoutExpired:
         return None, f"超时（{timeout:g} 秒）：{' '.join(str(part) for part in command)}"
@@ -994,6 +1004,7 @@ class Runner:
         else:
             detail, perf = self._run_asm(case)
             notes = ""
+            tle = detail is not None and detail.startswith(TLE_PREFIX)
         result = CaseResult(
             case=case,
             ok=detail is None,
@@ -1003,6 +1014,7 @@ class Runner:
         )
         if case.mode == "asm":
             result.perf = perf
+            result.tle = tle
         return result
 
     # -- 前端模式 ---------------------------------------------------------
@@ -1124,6 +1136,8 @@ class Runner:
             verbose=self.args.verbose,
         )
         student_raw = time.perf_counter() - run_started
+        if error and run_result is None and error.startswith("超时"):
+            return f"{TLE_PREFIX}程序运行超过 {run_timeout:g} 秒时限", None
         if error:
             return error, None
 
@@ -1260,8 +1274,12 @@ def _styled(text: str, code: str, enabled: bool) -> str:
     return f"\033[{code}m{text}\033[0m" if enabled else text
 
 
-def _tag(ok: bool, color: bool) -> str:
-    return _styled("PASS", "32", color) if ok else _styled("FAIL", "31", color)
+def _tag(result: CaseResult, color: bool) -> str:
+    if result.ok:
+        return _styled("PASS", "32", color)
+    if result.tle:
+        return _styled("TLE", "33", color)
+    return _styled("FAIL", "31", color)
 
 
 def _use_color(args: argparse.Namespace) -> bool:
@@ -1282,7 +1300,7 @@ def run_cases(
     results: list[CaseResult] = []
 
     def report(result: CaseResult) -> None:
-        print(f"[{_tag(result.ok, color)}] {result.case.name}", flush=True)
+        print(f"[{_tag(result, color)}] {result.case.name}", flush=True)
         results.append(result)
 
     if jobs <= 1 or fail_fast:
@@ -1313,7 +1331,7 @@ def _log_path(args: argparse.Namespace, mode: str) -> Path:
 
 def _log_result_line(result: CaseResult) -> str:
     elapsed = f" ({result.elapsed:.2f}s)" if result.case.mode == "asm" else ""
-    status = "PASS" if result.ok else "FAIL"
+    status = "PASS" if result.ok else ("TLE" if result.tle else "FAIL")
     line = f"[{status}] {result.case.name}{elapsed}"
     if result.perf is not None:
         perf = result.perf
@@ -1341,7 +1359,11 @@ def perf_summary(
 
     failed = [r for r in perf_results if not r.ok]
     if failed:
-        headline = f"有 {len(failed)} 个性能用例错误或超时，性能项计 0 分（0.00 / {PERF_FULL_POINTS}）"
+        timed_out = sum(1 for r in failed if r.tle)
+        headline = (
+            f"有 {len(failed)} 个性能用例失败（其中 TLE {timed_out}），"
+            f"性能项计 0 分（0.00 / {PERF_FULL_POINTS}）"
+        )
         lines.append(f"  {headline}")
         return lines, headline
 
@@ -1387,6 +1409,8 @@ def render_log(
     """生成单个模式的日志正文；纯文本、不带颜色控制符。"""
     passed = sum(1 for result in results if result.ok)
     failed = len(results) - passed
+    timed_out = sum(1 for result in results if result.tle)
+    tle_text = f"（其中 TLE {timed_out}）" if timed_out else ""
     lines = [
         f"# ToyC 编译器测试日志：{MODE_TITLES[mode]}",
         "# 由 scripts/test.py 生成，可随时删除或覆盖。",
@@ -1396,7 +1420,7 @@ def render_log(
         f"编译器：{compiler}",
         f"仓库根目录：{REPO_ROOT}",
         "",
-        f"结果：共 {len(results)} 个用例，通过 {passed}，失败 {failed}，"
+        f"结果：共 {len(results)} 个用例，通过 {passed}，失败 {failed}{tle_text}，"
         f"用时 {elapsed:.2f}s",
     ]
     if stopped_early:
@@ -1415,7 +1439,7 @@ def render_log(
                 lines.append(f"        {line}")
     lines.append("-" * 72)
     lines.append(
-        f"汇总：通过 {passed}，失败 {failed}，共 {len(results)}，用时 {elapsed:.2f}s"
+        f"汇总：通过 {passed}，失败 {failed}{tle_text}，共 {len(results)}，用时 {elapsed:.2f}s"
     )
     if summary:
         lines.append("")
