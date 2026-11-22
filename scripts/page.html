@@ -137,7 +137,8 @@
             cursor: progress;
         }
 
-        #build {
+        #build,
+        #evaluate {
             border: 1px solid var(--border);
             border-radius: 8px;
             padding: 7px 18px;
@@ -170,7 +171,8 @@
             display: none;
         }
 
-        #build:hover {
+        #build:hover,
+        #evaluate:hover {
             border-color: var(--accent);
             color: var(--accent);
         }
@@ -187,7 +189,8 @@
         }
 
         #build:disabled,
-        #dump:disabled {
+        #dump:disabled,
+        #evaluate:disabled {
             opacity: 0.6;
             cursor: progress;
         }
@@ -201,6 +204,12 @@
             background: var(--panel);
             color: var(--text);
             box-shadow: 0 20px 60px rgba(15, 23, 42, 0.35);
+            overflow: hidden;
+        }
+
+        .popup-dialog[open] {
+            display: flex;
+            flex-direction: column;
         }
 
         .popup-dialog::backdrop {
@@ -209,6 +218,7 @@
 
         .dialog-head {
             display: flex;
+            flex: 0 0 auto;
             align-items: center;
             justify-content: space-between;
             gap: 12px;
@@ -243,18 +253,142 @@
         }
 
         #build-output {
+            flex: 1 1 auto;
+            min-height: 0;
             margin: 0;
             padding: 12px 14px;
-            max-height: calc(min(70vh, 640px) - 48px);
             overflow: auto;
             white-space: pre-wrap;
             overflow-wrap: anywhere;
             font: 13px/1.6 var(--mono);
         }
 
-        #build-output:empty::before {
+        #eval-output {
+            flex: 1 1 auto;
+            min-height: 0;
+            margin: 0;
+            padding: 8px 10px;
+            overflow: auto;
+            font: 13px/1.6 var(--mono);
+        }
+
+        #build-output:empty::before,
+        #eval-output:empty::before {
             content: attr(data-empty);
             color: var(--muted);
+        }
+
+        .eval-line {
+            padding: 2px 6px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .eval-line.error { color: var(--err); }
+        .eval-line.muted { color: var(--muted); }
+
+        .eval-case {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            margin: 2px 0;
+            padding: 3px 6px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .eval-case:hover { background: var(--panel-head); }
+
+        .eval-case:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: -2px;
+        }
+
+        .eval-status { font-weight: 600; }
+        .eval-case.pass .eval-status { color: var(--ok); }
+        .eval-case.fail .eval-status { color: var(--err); }
+
+        .eval-name {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .eval-action {
+            margin-left: auto;
+            padding: 1px 8px;
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            color: var(--muted);
+            font-size: 12px;
+            white-space: nowrap;
+        }
+
+        .eval-case:hover .eval-action {
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+
+        .eval-stderr {
+            margin: 8px 0 0;
+            padding: 0;
+            color: var(--muted);
+            overflow: visible;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .confirm-dialog { width: min(480px, calc(100vw - 40px)); }
+
+        #load-message {
+            margin: 0;
+            padding: 16px;
+            line-height: 1.6;
+        }
+
+        .confirm-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+            padding: 0 16px 16px;
+        }
+
+        .confirm-actions button {
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 7px 16px;
+            background: var(--panel);
+            color: var(--text);
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .confirm-actions button:hover {
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+
+        .confirm-actions button:disabled {
+            opacity: 0.6;
+            cursor: progress;
+        }
+
+        #load-confirm {
+            border-color: var(--accent);
+            background: var(--accent);
+            color: #fff;
+        }
+
+        #load-confirm:hover {
+            color: #fff;
+            filter: brightness(1.08);
         }
 
         .tree-dialog {
@@ -262,13 +396,7 @@
             max-height: min(80vh, 760px);
         }
 
-        .tree-dialog[open] {
-            display: flex;
-            flex-direction: column;
-        }
-
         .tree-dialog .dialog-head {
-            flex: 0 0 auto;
             cursor: move;
             user-select: none;
             touch-action: none;
@@ -605,10 +733,13 @@
                 <label><input type="radio" name="mode" value="asm"><span>-asm</span></label>
             </fieldset>
             <button id="build" type="button">构建</button>
+            <button id="evaluate" type="button" hidden>评测</button>
             <button id="compile" type="button">编译</button>
-            <button id="dump" type="button" hidden aria-label="可视化语法树" title="可视化语法树 (-dump)">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"
-                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <button id="dump" type="button" hidden aria-label="可视化语法树"
+                title="可视化语法树 (-dump)">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none"
+                    stroke="currentColor" stroke-width="1.4" stroke-linecap="round"
+                    stroke-linejoin="round" aria-hidden="true">
                     <rect x="6" y="1.5" width="4" height="3" rx="1"></rect>
                     <rect x="1.5" y="11.5" width="4" height="3" rx="1"></rect>
                     <rect x="10.5" y="11.5" width="4" height="3" rx="1"></rect>
@@ -654,6 +785,23 @@
         </div>
         <pre id="build-output" data-empty="（无输出）"></pre>
     </dialog>
+    <dialog id="eval-dialog" class="popup-dialog" aria-labelledby="eval-title">
+        <div class="dialog-head">
+            <span id="eval-title">评测结果</span>
+            <button id="eval-close" type="button">关闭</button>
+        </div>
+        <div id="eval-output" data-empty="（无输出）"></div>
+    </dialog>
+    <dialog id="load-dialog" class="popup-dialog confirm-dialog" aria-labelledby="load-title">
+        <div class="dialog-head">
+            <span id="load-title">加载测试用例</span>
+        </div>
+        <p id="load-message"></p>
+        <div class="confirm-actions">
+            <button id="load-cancel" type="button">取消</button>
+            <button id="load-confirm" type="button">加载</button>
+        </div>
+    </dialog>
     <dialog id="tree-dialog" class="popup-dialog tree-dialog" aria-labelledby="tree-title">
         <div class="dialog-head" title="按住标题栏拖动窗口">
             <span id="tree-title">语法树</span>
@@ -663,7 +811,8 @@
             </span>
         </div>
         <div id="tree-view"></div>
-        <div id="tree-resize" class="resize-grip" title="拖动调整窗口大小" aria-hidden="true"></div>
+        <div id="tree-resize" class="resize-grip"
+            title="拖动调整窗口大小" aria-hidden="true"></div>
     </dialog>
     <script>
         const sourceInput = document.getElementById("source");
@@ -676,6 +825,15 @@
         const buildTitle = document.getElementById("build-title");
         const buildOutput = document.getElementById("build-output");
         const buildClose = document.getElementById("build-close");
+        const evaluateButton = document.getElementById("evaluate");
+        const evalDialog = document.getElementById("eval-dialog");
+        const evalTitle = document.getElementById("eval-title");
+        const evalOutput = document.getElementById("eval-output");
+        const evalClose = document.getElementById("eval-close");
+        const loadDialog = document.getElementById("load-dialog");
+        const loadMessage = document.getElementById("load-message");
+        const loadCancel = document.getElementById("load-cancel");
+        const loadConfirm = document.getElementById("load-confirm");
         const dumpButton = document.getElementById("dump");
         const treeDialog = document.getElementById("tree-dialog");
         const treeHead = treeDialog.querySelector(".dialog-head");
@@ -686,6 +844,7 @@
         const statusView = document.getElementById("status");
 
         let treeExpanded = true;
+        let pendingCase = null;
 
         const STORAGE_KEY = "toyc.frontend.v1";
         const SAMPLE_SOURCE = `int abs(int x) {
@@ -729,11 +888,15 @@ int main() {
             // 构建与编译互斥: 构建可能正在重写编译器可执行文件.
             buildButton.disabled = busy;
             compileButton.disabled = busy;
+            evaluateButton.disabled = busy;
             dumpButton.disabled = busy;
         }
 
+        const TEST_MODES = new Set(["token", "ast", "asm"]);
+
         function updateModeActions() {
             dumpButton.hidden = currentMode() !== "ast";
+            evaluateButton.hidden = !TEST_MODES.has(currentMode());
         }
 
         function persist() {
@@ -1027,6 +1190,153 @@ int main() {
             }
         }
 
+        function makeEvalLine(text, className) {
+            const line = document.createElement("div");
+            line.className = "eval-line";
+            if (className) {
+                line.classList.add(className);
+            }
+            line.textContent = text;
+            return line;
+        }
+
+        function makeEvalCase(status, name) {
+            const row = document.createElement("button");
+            row.type = "button";
+            row.className = `eval-case ${status.toLowerCase()}`;
+            const statusLabel = document.createElement("span");
+            statusLabel.className = "eval-status";
+            statusLabel.textContent = `[${status}]`;
+            const nameLabel = document.createElement("span");
+            nameLabel.className = "eval-name";
+            nameLabel.textContent = name;
+            const actionLabel = document.createElement("span");
+            actionLabel.className = "eval-action";
+            actionLabel.textContent = "加载";
+            row.append(statusLabel, nameLabel, actionLabel);
+            row.addEventListener("click", () => askLoadCase(name));
+            return row;
+        }
+
+        function showEvaluateResult(mode, ok, data, elapsed) {
+            evalTitle.textContent = `评测结果 · -${mode} · ${ok ? "通过" : "未通过"}`;
+            evalDialog.dataset.state = ok ? "ok" : "error";
+            const parts = [];
+            if (data.error) {
+                parts.push(makeEvalLine(data.error, "error"));
+            }
+            for (const line of (data.stdout || "").split(/\r?\n/)) {
+                const match = line.match(/^\[(PASS|FAIL)\]\s+(.+?)\s*$/);
+                if (match) {
+                    parts.push(makeEvalCase(match[1], match[2]));
+                } else if (line.trim() !== "") {
+                    parts.push(makeEvalLine(line));
+                }
+            }
+            if (data.stderr) {
+                const stderrBlock = document.createElement("pre");
+                stderrBlock.className = "eval-stderr";
+                stderrBlock.textContent = data.stderr.trimEnd();
+                parts.push(stderrBlock);
+            }
+            parts.push(makeEvalLine(`耗时：${elapsed.toFixed(0)} ms`, "muted"));
+            evalOutput.replaceChildren(...parts);
+            if (!evalDialog.open) {
+                evalDialog.showModal();
+            }
+        }
+
+        function askLoadCase(name) {
+            pendingCase = { name };
+            loadMessage.textContent =
+                `将把测试用例 ${name} 的源码加载到左侧编辑区，当前编辑内容会被替换。`;
+            loadConfirm.disabled = false;
+            loadCancel.disabled = false;
+            if (!loadDialog.open) {
+                loadDialog.showModal();
+            }
+        }
+
+        async function confirmLoadCase() {
+            if (pendingCase === null) {
+                return;
+            }
+            const name = pendingCase.name;
+            loadConfirm.disabled = true;
+            loadCancel.disabled = true;
+            try {
+                const response = await fetch("/load-case", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ name }),
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.error || `HTTP ${response.status}`);
+                }
+                sourceInput.value = data.source;
+                sourceInput.scrollTop = 0;
+                sourceInput.scrollLeft = 0;
+                sourceInput.setSelectionRange(0, 0);
+                refreshHighlight();
+                persist();
+                stdoutView.textContent = "";
+                stderrView.textContent = "";
+                setStatus(`已加载 ${data.path}`, "ok");
+                loadDialog.close();
+                if (evalDialog.open) {
+                    evalDialog.close();
+                }
+                pendingCase = null;
+            } catch (error) {
+                const message = String(error && error.message ? error.message : error);
+                loadMessage.textContent = `加载失败：${message}`;
+                setStatus("加载测试用例失败", "error");
+            } finally {
+                loadConfirm.disabled = false;
+                loadCancel.disabled = false;
+            }
+        }
+
+        async function evaluate() {
+            const mode = currentMode();
+            if (!TEST_MODES.has(mode)) {
+                return;
+            }
+            setBusy(true);
+            setStatus("评测中…", "busy");
+            const startedAt = performance.now();
+            try {
+                const response = await fetch("/evaluate", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ mode }),
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.error || `HTTP ${response.status}`);
+                }
+                const ok = Boolean(data.ok);
+                const elapsed = typeof data.elapsed_ms === "number"
+                    ? data.elapsed_ms
+                    : performance.now() - startedAt;
+                showEvaluateResult(mode, ok, data, elapsed);
+                if (ok) {
+                    setStatus(`评测通过 · ${elapsed.toFixed(0)} ms`, "ok");
+                } else {
+                    setStatus(`评测未通过 · ${elapsed.toFixed(0)} ms`, "error");
+                }
+            } catch (error) {
+                const message = String(error && error.message ? error.message : error);
+                const elapsed = performance.now() - startedAt;
+                showEvaluateResult(mode, false,
+                    { error: message, stdout: "", stderr: "" }, elapsed);
+                setStatus("评测请求失败", "error");
+            } finally {
+                setBusy(false);
+            }
+        }
+
         async function compile() {
             setBusy(true);
             setStatus("编译中…", "busy");
@@ -1064,12 +1374,29 @@ int main() {
 
         buildButton.addEventListener("click", build);
         compileButton.addEventListener("click", compile);
+        evaluateButton.addEventListener("click", evaluate);
         dumpButton.addEventListener("click", dumpTree);
         buildClose.addEventListener("click", () => buildDialog.close());
         buildDialog.addEventListener("click", (event) => {
             // 点击遮罩时事件目标是 dialog 本身; 点内容区则是里面的子元素.
             if (event.target === buildDialog) {
                 buildDialog.close();
+            }
+        });
+        evalClose.addEventListener("click", () => evalDialog.close());
+        evalDialog.addEventListener("click", (event) => {
+            if (event.target === evalDialog) {
+                evalDialog.close();
+            }
+        });
+        loadCancel.addEventListener("click", () => loadDialog.close());
+        loadConfirm.addEventListener("click", confirmLoadCase);
+        loadDialog.addEventListener("close", () => {
+            pendingCase = null;
+        });
+        loadDialog.addEventListener("cancel", (event) => {
+            if (loadConfirm.disabled) {
+                event.preventDefault();
             }
         });
         treeClose.addEventListener("click", () => treeDialog.close());
