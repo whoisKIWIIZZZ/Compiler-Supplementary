@@ -44,7 +44,7 @@ struct IRBuilder {
     // 实参按 args 的顺序 (也就是源码从左到右); void 函数的 call 没有名字.
     Value* call(Function* callee, vector<Value*> args, string name = "");
 
-    // phi 放在 bb 开头 (不是当前块), 之后用 addIncoming 补来源. 只有 mem2reg 会用.
+    // phi 放在 bb 开头 (不是当前块), 之后用 addIncoming 补来源. 第五部分的优化 pass 会用到.
     Value* phi(BasicBlock* bb, string name = "");
     void addIncoming(Value* phi, Value* v, BasicBlock* from);
 };

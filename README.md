@@ -70,6 +70,33 @@ python3 scripts/test.py -asm --qemu scripts/qemu-riscv64-docker.sh
 stdout 末尾打印一行 `[PERF]` 结论, 逐例耗时写在 `tests/codegen.log`. 加 `--no-perf-score` 可跳过.
 本地计时已扣除模拟器启动开销, 但与官方环境不同, 只能作为参考.
 
+## 中间代码优化
+
+`-opt` 启用第五部分的 IR 优化管线, 源文件依次经过:
+
+| 顺序 | pass | 作用 |
+|---|---|---|
+| 1 | `mem2reg` | 支配树 + 迭代支配边界插 phi, 栈式重命名, 把局部变量和形参提升成 SSA 值 |
+| 2 | 尾递归转循环 | `return f(...)` 改成跳回入口, 参数由入口 phi 同时更新 |
+| 3 | 函数内联 | 按调用图迭代展开非递归小函数, 实参替换形参, 多返回点在 continuation 用 phi 合并 |
+| 4 | 常量折叠 / 代数化简 | 按 32 位补码语义求值, 传播常量, 化简 `x+0`, `x*1`, `x-x` 等恒等式 |
+| 5 | 控制流简化 | 折叠恒真分支, 删除不可达块, 合并单前驱块, 退化 phi |
+| 6 | CSE | 沿支配树维护作用域表达式表, 复用支配当前点的相同计算 |
+| 7 | DCE | 从 store / call / 终结指令反向标记, 删除无名结果且无副作用的指令; 无副作用、无外部使用者的循环整体删除 |
+| 8 | LICM | 补预头, 把循环内操作数都在循环外的纯计算移到预头 |
+| 9 | 循环版本化 | 条件在循环外确定时复制循环, 把条件替换成两版常量并折叠 |
+| 10 | 强度削减 | 派生归纳变量替代 `i*k`; 2 的幂 / `2^k±1` 乘法换移位; 有符号常量除模换魔数乘 + 修正 |
+
+先做一次 mem2reg, 再迭代 `常量折叠 → CFG 简化 → CSE → DCE → LICM → 版本化 → 强度削减`
+直到不动点. 魔数除法需要 2×32→64 位乘积, IR 里用 `sext` / `mul i64` / `lshr` /
+`trunc` 表示; 后端的 SpillAll 为 i64 虚拟寄存器单独使用 8 字节栈槽和 `ld` / `sd`.
+
+```sh
+./build/compiler -ir  < input.c > before.ll
+./build/compiler -ir -opt < input.c > after.ll
+./build/compiler -asm -opt < input.c > input.s
+```
+
 ## Visualize offline
 We support`visualize.py` in browser, and the page prints the whole AST in stdout.
 ```sh

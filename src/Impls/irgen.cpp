@@ -224,7 +224,9 @@ void emit_cond(CodegenContext& ctx, Expression* e, BasicBlock* true_bb, BasicBlo
 
         // 两边都是常量, 编译期就知道往哪跳.
         if (lhs->kind == ValueKind::CONST && rhs->kind == ValueKind::CONST) {
-            int taken = fold_relation(pred, lhs->const_val, rhs->const_val);
+            int lhs_value = static_cast<int>(lhs->const_val);
+            int rhs_value = static_cast<int>(rhs->const_val);
+            int taken = fold_relation(pred, lhs_value, rhs_value);
             b.br(taken != 0 ? true_bb : false_bb);
             return;
         }
@@ -295,15 +297,21 @@ Value* emit_binary(CodegenContext& ctx, Expression* e) {
     if (is_relation(e->binary_op)) {
         ICmpPred pred = relation_pred(e->binary_op);
         if (both_const) {
-            return const_i32(fold_relation(pred, lhs->const_val, rhs->const_val));
+            int lhs_value = static_cast<int>(lhs->const_val);
+            int rhs_value = static_cast<int>(rhs->const_val);
+            return const_i32(fold_relation(pred, lhs_value, rhs_value));
         }
         Value* cmp = b.icmp(pred, lhs, rhs);
         return b.zext(cmp);
     }
 
     Opcode op = arith_opcode(e->binary_op);
-    if (both_const && can_fold(op, lhs->const_val, rhs->const_val)) {
-        return const_i32(fold_arith(op, lhs->const_val, rhs->const_val));
+    if (both_const) {
+        int lhs_value = static_cast<int>(lhs->const_val);
+        int rhs_value = static_cast<int>(rhs->const_val);
+        if (can_fold(op, lhs_value, rhs_value)) {
+            return const_i32(fold_arith(op, lhs_value, rhs_value));
+        }
     }
     return b.binary(op, lhs, rhs);
 }

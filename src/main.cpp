@@ -1,7 +1,7 @@
 /*  用法: ./compiler (-token | -ast | -dump-ast | -ir | -asm) [-opt] < input.c > output.
     源码从 stdin 读, 结果写 stdout, 诊断写 stderr.
     -dump-ast 是调试模式, 不参与评测: 语法无错时把整棵 AST 缩进打印到 stdout.
-    -opt 还没实现时也必须静默接受, 不能往 stdout 写任何提示.
+    -opt 启用第五部分的 IR 优化; 不带时输出未优化的 IR / 汇编.
     退出码: 0 正常输出, 1 词法或语法有错, 2 参数错误, 4 遇到未实现的功能.
     注意词法或语法 reject 返回 0, 语义 reject 返回 1; 评测比较 stdout. */
 #include <cstring>
@@ -20,7 +20,7 @@
 #include "headers/irgen.h"
 #include "headers/codegen.h"
 #include "headers/mir.h"
-#include "headers/dce.h"
+#include "headers/opt.h"
 using namespace std;
 enum class Mode { None, Token, Ast, DumpAst, Ir, Asm };
 
@@ -139,9 +139,9 @@ int run_compiler_driver(int argc, char** argv) {
         // IR 不合法是编译器自己的 bug.
         return 1;
     }
-    // 第五部分: -opt 时跑 IR 优化, 每个 pass 之后再 verify_module 一次.
+    // 第五部分: -opt 时跑完整的 IR 优化管线, 结束后检查 IR 仍然合法.
     if (optimize) {
-        run_dce(m);
+        optimize_module(m);
         if (!verify_module(m, cerr)) {
             return 1;
         }

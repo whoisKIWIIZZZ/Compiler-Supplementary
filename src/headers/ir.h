@@ -11,7 +11,8 @@
 //   * 所有对象都用 new 创建、用裸指针连接, 编译期间不释放.
 //   * 每个 Value 记录"谁用了我" (users), 改操作数一律用 set_operand / add_operand,
 //     不要直接改 ops, 否则 users 会对不上 (mem2reg、DCE 都靠 users).
-//   * 第三部分只生成 alloca / load / store 形式; phi 只由第五部分的 mem2reg 产生.
+//   * 第三部分只生成 alloca / load / store 形式; phi 由第五部分的 mem2reg、内联、
+//     尾递归转循环、派生归纳变量与循环版本化产生.
 //
 // 必须保持的规则 (verify_module 会检查):
 //   1. 每个基本块非空, 最后一条是终结指令 (br / ret), 中间不能有终结指令;
@@ -33,6 +34,7 @@ enum class IRType {
     VOID,
     I1,     // icmp 的结果, 只用于 br 的条件和 zext
     I32,    // ToyC 的 int
+    I64,    // 强度削减临时使用的 64 位中间值, 只由 sext / trunc 与 i32 互通
     PTR,    // alloca 的结果 (指向一个 i32)
 };
 
@@ -44,14 +46,18 @@ enum class ValueKind {
 
 // 每种指令用到的字段. "%r" 表示指令自己 (有结果的指令才有名字).
 enum class Opcode {
-    ADD, SUB, MUL, SDIV, SREM,  // %r = add i32 ops[0], ops[1]               type = I32
+    ADD, SUB, MUL, SDIV, SREM,  // %r = add i32 ops[0], ops[1]               type = I32 / I64
+    AND, OR, XOR,               // %r = and i32 ops[0], ops[1]               type = I32 / I64
+    SHL, LSHR, ASHR,            // %r = shl i32 ops[0], ops[1]               type = I32 / I64
     ICMP,                       // %r = icmp pred i32 ops[0], ops[1]         type = I1
     ZEXT,                       // %r = zext i1 ops[0] to i32                type = I32
+    SEXT,                       // %r = sext i32 ops[0] to i64               type = I64
+    TRUNC,                      // %r = trunc i64 ops[0] to i32              type = I32
     ALLOCA,                     // %r = alloca i32                           type = PTR
     LOAD,                       // %r = load i32, ptr ops[0]                 type = I32
     STORE,                      // store i32 ops[0], ptr ops[1]              type = VOID
     BR,                         // br label blocks[0]                        type = VOID
-    CONDBR,                     // br i1 ops[0], label blocks[0], label blocks[1]   (真, 假)
+    CONDBR,                     // br i1 ops[0], label blocks[0], blocks[1]   (真, 假)
     RET,                        // ret void  /  ret i32 ops[0]               type = VOID
     CALL,                       // [%r =] call 返回类型 @callee(i32 ops[0], ...)  type = callee 返回类型
     PHI,                        // %r = phi i32 [ops[0], blocks[0]], [ops[1], blocks[1]], ...
@@ -66,8 +72,8 @@ struct Value {
 
     vector<Value*> users;         // 用到我的指令, 一次使用记一次 (同一条指令用两次就出现两次)
 
-    // CONST
-    int const_val = 0;
+    // CONST: i32 常量保持在 int 范围; i64 常量用于乘魔数等中间值.
+    long long const_val = 0;
 
     // ARG
     Function* parent_func = nullptr;
@@ -115,6 +121,7 @@ Function* find_function(Module* m, string name);   // 找不到返回 nullptr
 BasicBlock* add_block(Function* f, string name);
 
 Value* const_i32(int v);          // 每次都新建一个常量, 不做唯一化
+Value* const_i64(long long v);
 
 // 函数内取一个没用过的名字: hint 为空时得到 t0, t1, ...; 否则 hint, hint.1, hint.2, ...
 string unique_name(Function* f, string hint);
@@ -122,6 +129,7 @@ string unique_name(Function* f, string hint);
 // ---------------------------------------------------------------- 修改 (自动维护 users)
 
 void add_operand(Value* inst, Value* v);
+void remove_user(Value* v, Value* inst);   // 从 v 的 users 里去掉一次 inst
 void set_operand(Value* inst, int i, Value* v);
 // 把所有用到 from 的地方换成 to (mem2reg 用 load 的结果换成存进去的值, 就靠它)
 void replace_uses(Value* from, Value* to);

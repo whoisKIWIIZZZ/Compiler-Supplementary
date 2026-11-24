@@ -45,6 +45,14 @@ Value* const_i32(int v){
     return c;
 }
 
+Value* const_i64(long long v){
+    Value* c = new Value;
+    c->kind = ValueKind::CONST;
+    c->type = IRType::I64;
+    c->const_val = v;
+    return c;
+}
+
 string unique_name(Function* f,string hint){
     if(hint.empty()){
         while(true){
@@ -145,6 +153,7 @@ string type_str(IRType t){
         case IRType::VOID: return "void";
         case IRType::I1: return "i1";
         case IRType::I32: return "i32";
+        case IRType::I64: return "i64";
         case IRType::PTR: return "ptr";
     }
     return "?";
@@ -163,6 +172,12 @@ string op_str(Opcode op){
         case Opcode::MUL: return "mul";
         case Opcode::SDIV: return "sdiv";
         case Opcode::SREM: return "srem";
+        case Opcode::AND: return "and";
+        case Opcode::OR: return "or";
+        case Opcode::XOR: return "xor";
+        case Opcode::SHL: return "shl";
+        case Opcode::LSHR: return "lshr";
+        case Opcode::ASHR: return "ashr";
         default: return "?";
     }
 }
@@ -183,13 +198,22 @@ void print_inst(Value* x,ostream& out){
     out<<"  ";
     switch(x->op){
         case Opcode::ADD: case Opcode::SUB: case Opcode::MUL: case Opcode::SDIV: case Opcode::SREM:
-            out<<"%"<<x->name<<" = "<<op_str(x->op)<<" i32 "<<val_str(x->ops[0])<<", "<<val_str(x->ops[1]);
+        case Opcode::AND: case Opcode::OR: case Opcode::XOR:
+        case Opcode::SHL: case Opcode::LSHR: case Opcode::ASHR:
+            out<<"%"<<x->name<<" = "<<op_str(x->op)<<" "<<type_str(x->type)
+               <<" "<<val_str(x->ops[0])<<", "<<val_str(x->ops[1]);
             break;
         case Opcode::ICMP:
             out<<"%"<<x->name<<" = icmp "<<pred_str(x->pred)<<" i32 "<<val_str(x->ops[0])<<", "<<val_str(x->ops[1]);
             break;
         case Opcode::ZEXT:
             out<<"%"<<x->name<<" = zext i1 "<<val_str(x->ops[0])<<" to i32";
+            break;
+        case Opcode::SEXT:
+            out<<"%"<<x->name<<" = sext i32 "<<val_str(x->ops[0])<<" to i64";
+            break;
+        case Opcode::TRUNC:
+            out<<"%"<<x->name<<" = trunc i64 "<<val_str(x->ops[0])<<" to i32";
             break;
         case Opcode::ALLOCA:
             out<<"%"<<x->name<<" = alloca i32";
@@ -265,12 +289,30 @@ bool verify_module(Module* m,ostream& err){
             if(terminator(bb)==nullptr){err<<where<<"block does not end with br/ret\n"; ok=false;}
             bool phi_area = true;          //开头连续的 phi
             bool alloca_area = (bi==0);    //入口块开头连续的 alloca
+            vector<BasicBlock*> preds = predecessors(bb);
             for(int i=0;i<(int)bb->insts.size();i++){
                 Value* x = bb->insts[i];
                 if(x->parent!=bb){err<<where<<"inst parent is wrong\n"; ok=false;}
                 if(is_terminator(x)&&i+1!=(int)bb->insts.size()){err<<where<<"terminator in the middle\n"; ok=false;}
                 if(x->op==Opcode::PHI){
                     if(!phi_area){err<<where<<"phi not at block start\n"; ok=false;}
+                    if(x->ops.size()!=x->blocks.size()){err<<where<<"phi operand count mismatch\n"; ok=false;}
+                    //每条入边恰好一项, 且入边来源都在前驱集合里.
+                    vector<BasicBlock*> seen;
+                    for(BasicBlock* from:x->blocks){
+                        bool dup = false;
+                        for(BasicBlock* s:seen) if(s==from) dup = true;
+                        if(dup){err<<where<<"duplicate phi incoming block\n"; ok=false;}
+                        seen.push_back(from);
+                        bool is_pred = false;
+                        for(BasicBlock* p:preds) if(p==from) is_pred = true;
+                        if(!is_pred){err<<where<<"phi incoming from non-predecessor\n"; ok=false;}
+                    }
+                    for(BasicBlock* p:preds){
+                        bool found = false;
+                        for(BasicBlock* from:x->blocks) if(from==p) found = true;
+                        if(!found){err<<where<<"phi misses a predecessor\n"; ok=false;}
+                    }
                 }else phi_area = false;
                 if(x->op==Opcode::ALLOCA){
                     if(!alloca_area){err<<where<<"alloca not at entry block start\n"; ok=false;}

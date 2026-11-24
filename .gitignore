@@ -17,6 +17,9 @@ tests/codegen.log
 # pycache
 scripts/__pycache__
 
+# clangd 索引缓存
+.cache/
+
 # 玉手镯……
 ai-slop/
 slides/*/*.aux
