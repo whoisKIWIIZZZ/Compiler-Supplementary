@@ -17,6 +17,7 @@
 #include <list>
 #include <memory>
 #include <ostream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -54,9 +55,9 @@ bool is_callee_saved(unsigned int id);  // s0-s11
 
 enum class MirOpcode {
     // R 型, rd, rs1, rs2
-    ADD, ADDW, SUB, SUBW, MULW, DIVW, REMW, AND, OR, XOR, SLT, SLTU, SGT,
+    ADD, ADDW, SUB, SUBW, MUL, MULW, DIV, DIVW, REM, REMW, AND, OR, XOR, SLT, SLTU, SGT,
     // I 型, rd, rs1, imm (imm 必须在 [-2048, 2047])
-    ADDI, ADDIW, XORI, ANDI, ORI, SLTI, SLLI, SRLI, SRAI, SLLIW, SRAIW,
+    ADDI, ADDIW, XORI, ANDI, ORI, SLTI, SLLI, SRLI, SRAI, SLLIW, SRLIW, SRAIW,
     // 伪指令
     LI,      // rd, imm
     MV,      // rd, rs
@@ -130,6 +131,9 @@ struct MirFunction {
 
     // 寄存器分配后填: 实际用到的 callee-saved 寄存器, lower_frame 据此保存恢复.
     vector<unsigned int> used_callee_saved;
+
+    // 强度削减产生的 i64 中间值; 这些虚拟寄存器的栈槽要按 8 字节存取.
+    set<unsigned int> wide_regs;
 
     unsigned int next_vreg = kNumPhysRegs;
     Reg new_vreg() { return Reg{next_vreg++}; }

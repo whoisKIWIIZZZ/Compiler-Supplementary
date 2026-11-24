@@ -94,6 +94,9 @@ Reg vreg_of(IselContext& ctx, const Value* v) {
     }
 
     Reg r = ctx.mf->new_vreg();
+    if (v->type == IRType::I64) {
+        ctx.mf->wide_regs.insert(r.id);
+    }
     ctx.vregs[v] = r;
     return r;
 }
@@ -108,6 +111,9 @@ Reg value_reg(IselContext& ctx, Block* b, const Value* v) {
         return Reg{ZERO};
     }
     Reg r = ctx.mf->new_vreg();
+    if (v->type == IRType::I64) {
+        ctx.mf->wide_regs.insert(r.id);
+    }
     emit(b, MirOpcode::LI, {reg_op(r), Operand::make_imm(v->const_val)});
     return r;
 }
@@ -214,14 +220,25 @@ void select_icmp(IselContext& ctx, Block* b, ICmpPred pred, Reg rd, Reg lhs, Reg
     }
 }
 
-/* 算术 Opcode -> 32 位 RISC-V 指令. */
-MirOpcode arith_mir(Opcode op) {
+/* 算术 Opcode -> RISC-V 指令. i32 用 W 形式, 强度削减产生的 i64 中间值用 64 位形式. */
+MirOpcode arith_mir(Opcode op, IRType type) {
+    bool wide = (type == IRType::I64);
     switch (op) {
-        case Opcode::ADD: return MirOpcode::ADDW;
-        case Opcode::SUB: return MirOpcode::SUBW;
-        case Opcode::MUL: return MirOpcode::MULW;
-        case Opcode::SDIV: return MirOpcode::DIVW;
-        default: return MirOpcode::REMW;
+        case Opcode::ADD: return wide ? MirOpcode::ADD : MirOpcode::ADDW;
+        case Opcode::SUB: return wide ? MirOpcode::SUB : MirOpcode::SUBW;
+        case Opcode::MUL: return wide ? MirOpcode::MUL : MirOpcode::MULW;
+        case Opcode::SDIV: return wide ? MirOpcode::DIV : MirOpcode::DIVW;
+        default: return wide ? MirOpcode::REM : MirOpcode::REMW;
+    }
+}
+
+/* 移位 Opcode -> RISC-V 指令. 移位量由 IR 常量给出, 这里只处理立即数形式. */
+MirOpcode shift_mir(Opcode op, IRType type) {
+    bool wide = (type == IRType::I64);
+    switch (op) {
+        case Opcode::SHL: return wide ? MirOpcode::SLLI : MirOpcode::SLLIW;
+        case Opcode::LSHR: return wide ? MirOpcode::SRLI : MirOpcode::SRLIW;
+        default: return wide ? MirOpcode::SRAI : MirOpcode::SRAIW;
     }
 }
 
@@ -272,7 +289,43 @@ void select_inst(IselContext& ctx, Block* b, const BasicBlock* bb, const Value* 
         case Opcode::SREM: {
             Reg lhs = value_reg(ctx, b, x->ops[0]);
             Reg rhs = value_reg(ctx, b, x->ops[1]);
-            emit(b, arith_mir(x->op), {reg_op(vreg_of(ctx, x)), reg_op(lhs), reg_op(rhs)});
+            Reg dest = vreg_of(ctx, x);
+            emit(b, arith_mir(x->op, x->type), {reg_op(dest), reg_op(lhs), reg_op(rhs)});
+            break;
+        }
+        case Opcode::AND:
+        case Opcode::OR:
+        case Opcode::XOR: {
+            Reg lhs = value_reg(ctx, b, x->ops[0]);
+            Reg rhs = value_reg(ctx, b, x->ops[1]);
+            MirOpcode op = (x->op == Opcode::AND) ? MirOpcode::AND
+                         : (x->op == Opcode::OR) ? MirOpcode::OR : MirOpcode::XOR;
+            emit(b, op, {reg_op(vreg_of(ctx, x)), reg_op(lhs), reg_op(rhs)});
+            break;
+        }
+        case Opcode::SHL:
+        case Opcode::LSHR:
+        case Opcode::ASHR: {
+            // 移位量是编译期常量; 强度削减不会生成变量移位.
+            if (x->ops[1]->kind != ValueKind::CONST) {
+                TODO("variable shift (codegen)");
+            }
+            Reg src = value_reg(ctx, b, x->ops[0]);
+            Operand amount = Operand::make_imm(x->ops[1]->const_val);
+            emit(b, shift_mir(x->op, x->type), {reg_op(vreg_of(ctx, x)), reg_op(src), amount});
+            break;
+        }
+        case Opcode::SEXT: {
+            // 后端里 i32 值始终按 32 位符号扩展保存在寄存器中, sext 不需要额外指令.
+            Reg src = value_reg(ctx, b, x->ops[0]);
+            emit(b, MirOpcode::MV, {reg_op(vreg_of(ctx, x)), reg_op(src)});
+            break;
+        }
+        case Opcode::TRUNC: {
+            // 截断到低 32 位并重新符号扩展: addiw rd, rs, 0.
+            Reg src = value_reg(ctx, b, x->ops[0]);
+            emit(b, MirOpcode::ADDIW,
+                 {reg_op(vreg_of(ctx, x)), reg_op(src), Operand::make_imm(0)});
             break;
         }
         case Opcode::ICMP: {
@@ -444,11 +497,11 @@ unique_ptr<MirModule> select_instructions(const Module& m) {
 
     输入: f 为指令选择后的函数, 里面可以有任意多个虚拟寄存器.
     过程:
-      · 每个虚拟寄存器在第一次出现时分一个 4 字节栈槽; 值都是符号扩展的 32 位数,
-        lw / sw 存取不丢信息.
+      · i32 虚拟寄存器分 4 字节栈槽, 用 lw / sw 存取; 强度削减产生的 i64 中间值
+        分 8 字节栈槽, 用 ld / sd 存取, 高 32 位不会丢.
       · 逐条指令: 用到的虚拟寄存器依次装进 t0、t1 (一条指令最多读两个寄存器),
-        在指令前插 lw; 定义的虚拟寄存器若同时被读就沿用它的 scratch, 否则写 t0,
-        在指令后插 sw 写回栈槽.
+        在指令前插对应的 load; 定义的虚拟寄存器若同时被读就沿用它的 scratch,
+        否则写 t0, 在指令后插对应的 store 写回栈槽.
       · t2 不参与, 留给 lower_frame 处理超出 12 位的偏移.
     输出: 无返回值. f 里不再有虚拟寄存器, 也没有用到 callee-saved 寄存器. */
 void spill_all(MirFunction& f) {
@@ -458,7 +511,8 @@ void spill_all(MirFunction& f) {
         if (it != slot_of.end()) {
             return it->second;
         }
-        int slot = f.new_slot(4, 4);
+        bool wide = f.wide_regs.count(r.id) != 0;
+        int slot = f.new_slot(wide ? 8 : 4, wide ? 8 : 4);
         slot_of[r.id] = slot;
         return slot;
     };
@@ -478,7 +532,8 @@ void spill_all(MirFunction& f) {
                 next += 1;
                 scratch[r.id] = t;
                 Operand from = Operand::make_slot(slot_for(r));
-                Instr reload = make_instr(MirOpcode::LW, {reg_op(t), from});
+                MirOpcode load_op = f.wide_regs.count(r.id) != 0 ? MirOpcode::LD : MirOpcode::LW;
+                Instr reload = make_instr(load_op, {reg_op(t), from});
                 b.instrs.insert(it, reload);
             }
 
@@ -506,7 +561,9 @@ void spill_all(MirFunction& f) {
 
             if (has_def) {
                 Operand to = Operand::make_slot(slot_for(def));
-                Instr spill = make_instr(MirOpcode::SW, {reg_op(scratch[def.id]), to});
+                MirOpcode store_op =
+                    f.wide_regs.count(def.id) != 0 ? MirOpcode::SD : MirOpcode::SW;
+                Instr spill = make_instr(store_op, {reg_op(scratch[def.id]), to});
                 it = b.instrs.insert(std::next(it), spill);
             }
         }
@@ -657,8 +714,11 @@ const char* mnemonic(MirOpcode op) {
         case MirOpcode::ADDW: return "addw";
         case MirOpcode::SUB: return "sub";
         case MirOpcode::SUBW: return "subw";
+        case MirOpcode::MUL: return "mul";
         case MirOpcode::MULW: return "mulw";
+        case MirOpcode::DIV: return "div";
         case MirOpcode::DIVW: return "divw";
+        case MirOpcode::REM: return "rem";
         case MirOpcode::REMW: return "remw";
         case MirOpcode::AND: return "and";
         case MirOpcode::OR: return "or";
@@ -676,6 +736,7 @@ const char* mnemonic(MirOpcode op) {
         case MirOpcode::SRLI: return "srli";
         case MirOpcode::SRAI: return "srai";
         case MirOpcode::SLLIW: return "slliw";
+        case MirOpcode::SRLIW: return "srliw";
         case MirOpcode::SRAIW: return "sraiw";
         case MirOpcode::LI: return "li";
         case MirOpcode::MV: return "mv";
