@@ -1,0 +1,8 @@
+int lambda(int def) { int class = def + 1; return class; }
+void main() {
+    int torch = 3;
+    int x_1 = 4;
+    int x = 5;
+    while (x < 7) { x = x + 1; }
+    print(lambda(torch), x, x_1);
+}

@@ -1,0 +1,110 @@
+/*  小型视觉 Transformer.
+    把 28x28 的图像切成 16 个 7x7 小块当作序列, 用多头自注意力分类.
+    演示: 符号维度 H*D 的证明, 显式 dim 形参, 普通函数与层的配合. */
+const int BATCH = 64;
+const int PATCH = 7;
+const int GRID = 28 / PATCH;
+
+layer Linear(dim I, dim O) {
+    param Tensor[I, O] w;
+    param Tensor[O] b;
+
+    Tensor[N, T, O] forward(Tensor[N, T, I] x) {
+        return x @ w + b;
+    }
+}
+
+layer LayerNorm(dim C) {
+    param Tensor[C] scale = ones;
+    param Tensor[C] shift = zeros;
+
+    Tensor[N, T, C] forward(Tensor[N, T, C] x) {
+        return layer_norm(x) * scale + shift;
+    }
+}
+
+// [B, T, H*D] -> [B, H, T, D]. H 与 D 只以乘积出现, 无法反推, 所以写成显式参数.
+Tensor[B, H, T, D] split_heads(dim H, dim D, Tensor[B, T, H * D] x) {
+    return transpose(reshape(x, [B, T, H, D]), 1, 2);
+}
+
+Tensor[B, H, T, D] attend(Tensor[B, H, T, D] q, Tensor[B, H, T, D] k, Tensor[B, H, T, D] v) {
+    Tensor[B, H, T, T] score = q @ transpose(k, 2, 3) / sqrt(D);
+    return softmax(score, -1) @ v;
+}
+
+layer Attention(dim H, dim D) {
+    Linear query(H * D, H * D);
+    Linear key(H * D, H * D);
+    Linear value(H * D, H * D);
+    Linear out(H * D, H * D);
+
+    Tensor[B, T, H * D] forward(Tensor[B, T, H * D] x) {
+        Tensor q = split_heads(H, D, query(x));
+        Tensor k = split_heads(H, D, key(x));
+        Tensor v = split_heads(H, D, value(x));
+        Tensor mixed = transpose(attend(q, k, v), 1, 2);
+        return out(reshape(mixed, [B, T, D * H]));
+    }
+}
+
+layer Block(dim H, dim D) {
+    LayerNorm norm1(H * D);
+    LayerNorm norm2(H * D);
+    Attention attention(H, D);
+    Linear up(H * D, 4 * H * D);
+    Linear down(4 * H * D, H * D);
+
+    Tensor[B, T, H * D] forward(Tensor[B, T, H * D] x) {
+        x = x + attention(norm1(x));
+        return x + down(gelu(up(norm2(x))));
+    }
+}
+
+layer Vit(dim H, dim D) {
+    Linear embed(PATCH * PATCH, H * D);
+    param Tensor[GRID * GRID, H * D] position = normal;
+    Block block1(H, D);
+    Block block2(H, D);
+    Block block3(H, D);
+    LayerNorm norm(H * D);
+    Linear head(H * D, 10);
+
+    Tensor[B, 10] forward(Tensor[B, 1, 28, 28] image) {
+        // 先把高和宽各拆成 (块号, 块内坐标), 再把同一块的像素排到一起.
+        Tensor grid = reshape(image, [B, GRID, PATCH, GRID, PATCH]);
+        Tensor patches = reshape(transpose(grid, 2, 3), [B, GRID * GRID, PATCH * PATCH]);
+        Tensor x = embed(patches) + position;
+        x = block3(block2(block1(x)));
+        return mean(head(norm(x)), 1);
+    }
+}
+
+Vit net(4, 16);
+
+float evaluate(int batches, dim B) {
+    int i = 0;
+    float correct = 0;
+    while (i < batches) {
+        Index guess = argmax(net(test_images(i * B, B)), 1);
+        correct = correct + item(sum(equal(guess, test_labels(i * B, B))));
+        i = i + 1;
+    }
+    return correct / (batches * B);
+}
+
+void main() {
+    int steps = 3000;
+    int step = 0;
+    while (step < steps) {
+        int start = step * BATCH;
+        Tensor loss = cross_entropy(net(train_images(start, BATCH)), train_labels(start, BATCH));
+        float progress = step / (steps * 1.0);
+        adam(loss, 0.001 * (1.0 - 0.9 * progress));
+        if (step % 500 == 0) {
+            print("step", step, "loss", loss);
+        }
+        step = step + 1;
+    }
+    print("test accuracy", evaluate(20, 500));
+}

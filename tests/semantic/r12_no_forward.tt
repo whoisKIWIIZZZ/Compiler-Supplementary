@@ -1,0 +1,3 @@
+layer A(dim C) {
+    param Tensor[C] w;
+}

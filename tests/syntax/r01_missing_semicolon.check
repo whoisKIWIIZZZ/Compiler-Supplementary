@@ -1,0 +1,4 @@
+reject
+r01_missing_semicolon.tt:3:5: error: 缺少 ';'
+        print(a);
+        ^

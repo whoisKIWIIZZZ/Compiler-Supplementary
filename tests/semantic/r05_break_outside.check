@@ -1,0 +1,4 @@
+reject
+r05_break_outside.tt:2:5: error: break 和 continue 只能出现在循环里
+        break;
+        ^

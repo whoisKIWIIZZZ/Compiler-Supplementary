@@ -1,0 +1,52 @@
+// 两层全连接网络分类 MNIST.
+const int BATCH = 64;
+const int STEPS = 2000;
+const float LR = 0.05;
+
+layer Linear(dim I, dim O) {
+    param Tensor[I, O] w;
+    param Tensor[O] b;
+
+    Tensor[N, O] forward(Tensor[N, I] x) {
+        return x @ w + b;
+    }
+}
+
+layer Mlp(dim HIDDEN) {
+    Linear fc1(28 * 28, HIDDEN);
+    Linear fc2(HIDDEN, 10);
+
+    Tensor[N, 10] forward(Tensor[N, 1, 28, 28] image) {
+        Tensor x = reshape(image, [N, -1]);
+        return fc2(relu(fc1(x)));
+    }
+}
+
+Mlp net(128);
+
+// 在测试集上统计正确率.
+float evaluate(int batches, dim B) {
+    int i = 0;
+    float correct = 0;
+    while (i < batches) {
+        Tensor scores = net(test_images(i * B, B));
+        Index guess = argmax(scores, 1);
+        correct = correct + item(sum(equal(guess, test_labels(i * B, B))));
+        i = i + 1;
+    }
+    return correct / (batches * B);
+}
+
+void main() {
+    int step = 0;
+    while (step < STEPS) {
+        Tensor scores = net(train_images(step * BATCH, BATCH));
+        Tensor[] loss = cross_entropy(scores, train_labels(step * BATCH, BATCH));
+        sgd(loss, LR);
+        if (step % 500 == 0) {
+            print("step", step, "loss", loss);
+        }
+        step = step + 1;
+    }
+    print("test accuracy", evaluate(10, 1000));
+}

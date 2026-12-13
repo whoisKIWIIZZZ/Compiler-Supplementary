@@ -1,0 +1,4 @@
+reject
+r04_missing_return.tt:3:1: error: 函数 f 可能没有返回值就结束
+    }
+    ^

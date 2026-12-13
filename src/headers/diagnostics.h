@@ -1,11 +1,10 @@
-/* 诊断信息的收集与输出.
-    Diagnostics 收集报错, 再按两种格式输出: 评测用的 reject 行, 给人看的 error 行. */
+/*  诊断信息的收集与输出.
+    错误表示程序一定有问题; 警告表示静态分析无法证明, 由运行时检查兜底. */
 #pragma once
 
-#include <algorithm>
 #include <ostream>
 #include <string>
-#include <utility>
+#include <string_view>
 #include <vector>
 
 /* 记录单点坐标, line 与 column 都从 1 开始. */
@@ -14,54 +13,31 @@ struct SourceLoc {
     int column = 1;
 };
 
-/* 表示单条报错记录的结构体. */
+enum class Severity { ERROR, WARNING };
+
+/* 表示单条诊断记录的结构体. */
 struct Diagnostic {
     SourceLoc loc;
     std::string message;
+    Severity severity = Severity::ERROR;
 };
 
-/* 报错的收集容器. 前端各阶段调 report_error 记报错, 最后由 main.cpp 按模式打印. */
+/* 诊断的收集容器. 各阶段只管记录, 最后由 main.cpp 统一打印到 stderr. */
 class Diagnostics {
   public:
-    void report_error(SourceLoc loc, std::string message) {
-        diags_.push_back({loc, std::move(message)});
-    }
+    /* 同一位置只保留第一条错误, 避免连锁报错刷屏. */
+    void report_error(SourceLoc loc, std::string message);
 
-    bool has_errors() const {
-        return !diags_.empty();
-    }
+    /* 记一条"无法证明". 同一位置同一文字只记一次. */
+    void report_warning(SourceLoc loc, std::string message);
 
-    const std::vector<Diagnostic>& get_all_diagnostics() const {
-        return diags_;
-    }
+    bool has_errors() const;
 
-    /*  -ast 失败时的处理. 先往 stdout 写一行 reject, 再按行号升序每行写一个错误.
-        每个错误占一行, 格式是 <0-based 行号> [报错信息], 报错信息为空时省略. */
-    void print_reject(std::ostream& out) const {
-        // 先复制一份再排序, 不改动收集顺序.
-        std::vector<Diagnostic> sorted = diags_;
-        std::stable_sort(
-            sorted.begin(), sorted.end(),
-            [](const Diagnostic& a, const Diagnostic& b) { return a.loc.line < b.loc.line; });
+    std::size_t error_count() const;
 
-        // 逐条输出, 行号按课程规范改用 0 基准.
-        out << "reject\n";
-        for (const Diagnostic& d : sorted) {
-            out << (d.loc.line - 1);
-            if (!d.message.empty()) {
-                out << ' ' << d.message;
-            }
-            out << '\n';
-        }
-    }
-
-    /*  输出便于人类阅读的报错提示, 写到 stderr. 一行一个诊断, 带 1-based 的行列位置.
-        形如 error: 3:5: unexpected character. */
-    void print_human_readable(std::ostream& err) const {
-        for (const Diagnostic& d : diags_) {
-            err << "error: " << d.loc.line << ':' << d.loc.column << ": " << d.message << '\n';
-        }
-    }
+    /*  按位置排序输出, 每条诊断先写 文件:行:列: 级别: 信息, 再附源码行与 ^ 标记.
+        source 是完整源文本, name 是显示用的文件名. */
+    void print_report(std::ostream& err, std::string_view source, const std::string& name) const;
 
   private:
     std::vector<Diagnostic> diags_;

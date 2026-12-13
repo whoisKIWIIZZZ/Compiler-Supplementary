@@ -1,0 +1,4 @@
+reject
+r08_layer_chain.tt:8:54: error: 调用 b 时实参 x 的形状不符: 实际 [N, 128], 形参 [N, I] 即 [N, 64], 需要 128 == 64
+        Tensor[N, 10] forward(Tensor[N, 784] x) { return b(relu(a(x))); }
+                                                         ^

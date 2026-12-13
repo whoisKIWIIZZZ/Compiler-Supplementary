@@ -1,0 +1,3 @@
+Tensor f(Tensor x, Tensor[3, 3] w) {
+    return x @ w;
+}

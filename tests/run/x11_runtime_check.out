@@ -1,0 +1,2 @@
+ok 4
+toytensor_rt.ShapeError: 2:18 变量 y: 实际形状 [5, 3], 应为 [4, 3]

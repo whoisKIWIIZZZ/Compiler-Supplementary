@@ -1,0 +1,3 @@
+Tensor[] f(Tensor[B, 10] scores, Index[N] labels) {
+    return cross_entropy(scores, labels);
+}

@@ -1,0 +1,6 @@
+layer Conv(dim IN, dim OUT) {
+    param Tensor[IN, OUT, 3, 3] w;
+    Tensor[N, OUT, H, W] forward(Tensor[N, IN, H, W] x) {
+        return conv2d(x, w, 1, 1);
+    }
+}

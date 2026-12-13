@@ -1,0 +1,2 @@
+param Tensor[3] w;
+void main() { print(1); }

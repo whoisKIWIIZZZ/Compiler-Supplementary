@@ -1,0 +1,4 @@
+Tensor[B] f(Tensor[B] x) {
+    int B = 3;
+    return x * B;
+}

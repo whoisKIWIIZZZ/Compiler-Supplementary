@@ -1,0 +1,10 @@
+layer Scale(dim C) {
+    param Tensor[C] w = ones;
+    Tensor[C] forward() { return w; }
+}
+Scale scale(2);
+void main() {
+    Tensor before = scale();
+    sgd(sum(before), 0.5);
+    print(before, scale());
+}

@@ -1,0 +1,4 @@
+reject
+r05_param_outside.tt:1:1: error: param 只能写在 layer 里
+    param Tensor[3] w;
+    ^

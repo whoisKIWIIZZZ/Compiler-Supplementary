@@ -1,0 +1,4 @@
+reject
+r11_loop_annotation.tt:4:9: error: 变量 y 的形状与标注不符: 实际 [4, 16], 标注 [8, 8], 需要 4 == 8
+            y = reshape(y, [4, 16]);
+            ^

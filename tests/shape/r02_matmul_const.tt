@@ -1,0 +1,5 @@
+void main() {
+    Tensor x = randn([32, 784]);
+    Tensor w = randn([256, 784]);
+    print(sum(x @ w));
+}

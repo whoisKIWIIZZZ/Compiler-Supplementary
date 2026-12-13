@@ -1,0 +1,4 @@
+reject
+r15_same_dim_twice.tt:2:21: error: 调用 square 时实参 x 的形状不符: 实际 [3, 4], 形参 [N, N] 即 [3, 3], 需要 4 == 3
+    void main() { print(square(zeros([3, 4]))); }
+                        ^

@@ -1,0 +1,4 @@
+reject
+r13_negative_dim.tt:2:11: error: zeros 的维度必须是正整数, 实际是 0
+        print(zeros([3, 2 - 2]));
+              ^

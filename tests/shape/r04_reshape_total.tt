@@ -1,0 +1,3 @@
+Tensor[B, 100] f(Tensor[B, 3, 32] x) {
+    return reshape(x, [B, 100]);
+}

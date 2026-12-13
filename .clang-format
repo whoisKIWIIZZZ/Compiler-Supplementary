@@ -17,7 +17,8 @@ IndentWidth: 4
 TabWidth: 4
 UseTab: Never
 ContinuationIndentWidth: 4
-ColumnLimit: 200
+ColumnLimit: 99
+BreakStringLiterals: false
 
 BreakBeforeBraces: Attach
 AllowShortEnumsOnASingleLine: true

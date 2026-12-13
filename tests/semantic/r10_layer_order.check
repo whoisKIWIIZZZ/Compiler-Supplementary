@@ -1,0 +1,4 @@
+reject
+r10_layer_order.tt:2:5: error: 未定义的层: B
+        B inner();
+        ^

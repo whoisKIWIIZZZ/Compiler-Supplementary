@@ -1,22 +1,27 @@
 /*
     对应文法:
-      Unit -> Func+          ToyC 没有全局变量
-      Func -> ('int'|'void') ID '(' [Parameter (',' Parameter)*] ')' Block
-      Parameter    -> 'int' ID
-      Statement    -> Block | ';' | Expression ';' | ID '=' Expression ';'
-                   | 'int' ID ['=' Expression] ';'
-                   | 'const' 'int' ID '=' Expression ';'
-                   | 'if' '(' Expression ')' Statement ['else' Statement]
-                   | 'while' '(' Expression ')' Statement
-                   | 'break' ';' | 'continue' ';' | 'return' [Expression] ';'
-      Expression   -> 逻辑或 / 逻辑与 / 关系 / 加减 / 乘除模 / 一元 (+ - !) / 基本表达式
+      Unit      -> (Const | Layer | Instance | Func)+
+      Const     -> 'const' ('int'|'float') ID '=' Expr ';'
+      Layer     -> 'layer' ID '(' [DimParam (',' DimParam)*] ')' '{' Member* '}'
+      DimParam  -> 'dim' ID
+      Member    -> 'param' Type ID ['=' ID] ';' | Instance | Func
+      Instance  -> ID ID '(' [Expr (',' Expr)*] ')' ';'
+      Func      -> Type ID '(' [Param (',' Param)*] ')' Block
+      Param     -> (Type | 'dim') ID
+      Type      -> 'void' | 'int' | 'float' | ('Tensor'|'Index') [Shape]
+      Shape     -> '[' [Dim (',' Dim)*] ']'
+      Dim       -> '?' | Expr
+      Stmt      -> Block | ';' | Expr ';' | ID '=' Expr ';' | ['const'] Type ID '=' Expr ';'
+                 | 'if' '(' Expr ')' Stmt ['else' Stmt] | 'while' '(' Expr ')' Stmt
+                 | 'break' ';' | 'continue' ';' | 'return' [Expr] ';'
+      Expr      -> 逻辑或 / 逻辑与 / 关系 / 加减 / 乘除模与 '@' / 一元 (+ - !) / 基本表达式
+      Primary   -> INT | FLOAT | STRING | ID | ID '(' [Expr (',' Expr)*] ')' | '(' Expr ')' | Shape
 
     设计约定:
-    1. 只有两种节点结构体 Expression 和 Statement, 用 kind 字段区分种类, 使用方用 switch (expr->kind) 分派.
-        每个节点只用到与它种类相关的字段, 其余字段保持默认值, 见各字段后面的注释.
-    2. 节点一律用 create_expression_node 与 create_statement_node 创建, 用裸指针相互连接. AST 在编译期间一直存在, 不需要释放.
-    3. 括号与分号不进 AST, 但每个节点都记 loc 供报错使用, 取哪个 Token 见各种类后面的注释.
-    4. 语法允许 `int a;` 省略初值, 此时 expr 为 nullptr; `const int` 一定有初值. 赋值是语句不是表达式, 所以 Expression 里没有赋值.
+    1. 表达式与语句各只有一种结构体, 用 kind 字段区分种类, 使用方用 switch 分派.
+    2. 节点用裸指针相互连接, 编译期间一直存在, 不需要释放.
+    3. 括号与分号不进 AST, 但每个节点都记 loc 供报错使用.
+    4. 变量声明必须带初值, 这样后续分析不需要处理未初始化的读.
 */
 #pragma once
 
@@ -24,141 +29,167 @@
 #include <string>
 #include <vector>
 
+#include "builtins.h"
 #include "diagnostics.h"
 using namespace std;
 
-enum class UnaryOp {
-    PLUS,   // +x, 结果等于 x
-    MINUS,  // -x, 结果等于 0 - x
-    NOT,    // !x, x 为 0 得 1, 否则得 0
+/* 值的类型. 形状不属于这里的类型, 由后面的形状分析单独处理. */
+enum class Type {
+    VOID,
+    INT,
+    FLOAT,
+    TENSOR,  // 浮点张量
+    INDEX,   // 整数下标张量, 如标签
+    DIM,     // 只用于形参: 编译期维度, 在函数体里当 int 用
+    STRING,  // 只用于 print 的实参
+    SHAPE,   // 只用于内建函数的形状实参
+    ERROR,   // 已经报过错, 抑制连锁诊断
 };
 
-/* 二元运算符. 关系与逻辑运算的结果是 0 或 1, 逻辑运算短路求值. */
-// 下面这个 enum 故意让多个值挤在一行. clang-format 没有"每行放几个"的选项,
-// 只能整体跳过. 注意标记行后面不能跟任何文字, 跟了就不生效.
+enum class UnaryOp { PLUS, MINUS, NOT };
+
 // clang-format off
-enum class BinaryOp
-{
-    ADD, SUB, MUL, DIV, MOD,  // 算术: + - * / %, DIV 与 MOD 除数为 0 时报错
-    LT, GT, LE, GE, EQ, NE,   // 关系: < > <= >= == !=, 结果为 0 或 1
-    AND, OR,                  // 逻辑: && ||, 短路求值, 结果为 0 或 1
+enum class BinaryOp {
+    ADD, SUB, MUL, DIV, MOD, MATMUL,  // + - * / % @
+    LT, GT, LE, GE, EQ, NE,           // 关系, 结果为 int 的 0 或 1
+    AND, OR,                          // 逻辑, 短路求值
 };
 // clang-format on
 
-
-// ---------------------------------------------------------------- 表达式
-
-/* 表达式节点的种类. loc 取哪个 Token 见每个取值后面的注释, 字段用法见 struct Expression. */
+/* 表达式节点的种类. loc 取哪个 Token 见每个取值后面的注释. */
 enum class ExpKind {
     NUMBER,    // 整数常量. loc 取常量 Token
+    REAL,      // 浮点常量
+    TEXT,      // 字符串常量
     VARIABLE,  // 变量引用. loc 取名字 Token
     UNARY,     // 一元运算 op lhs. loc 取运算符 Token
-    BINARY,    // 二元运算 lhs op rhs. loc 取运算符 Token; 常量除零报这一行
-    CALL,      // 函数调用 name(args). loc 取函数名 Token
+    BINARY,    // 二元运算 lhs op rhs. loc 取运算符 Token
+    CALL,      // 调用 name(args), 可以是内建函数、用户函数或层实例. loc 取名字 Token
+    SHAPE,     // 形状列表 [args]. loc 取左方括号
+    UNKNOWN,   // 未知维度 ?, 只出现在类型标注里
 };
 
 /* 表达式节点. kind 决定下面哪些字段有效. */
 struct Expression {
     ExpKind kind = ExpKind::NUMBER;
-    SourceLoc loc;  // 报错位置
+    SourceLoc loc;
 
-    long long value = 0;                    // NUMBER: 常量的值, 存正数, 负号由一元 MINUS 表示
-    string name;                            // VARIABLE: 变量名; CALL: 被调函数名
-    UnaryOp unary_op = UnaryOp::PLUS;       // UNARY
-    BinaryOp binary_op = BinaryOp::ADD;     // BINARY
-    Expression* lhs = nullptr;              // UNARY: 操作数; BINARY: 左操作数
-    Expression* rhs = nullptr;              // BINARY: 右操作数
-    vector<Expression*> args;               // CALL: 实参, 源码顺序, IR 生成时从左到右求值
+    long long value = 0;                // NUMBER
+    double real = 0;                    // REAL
+    string name;                        // VARIABLE / CALL: 名字; TEXT: 含引号的原文
+    UnaryOp unary_op = UnaryOp::PLUS;   // UNARY
+    BinaryOp binary_op = BinaryOp::ADD; // BINARY
+    Expression* lhs = nullptr;          // UNARY: 操作数; BINARY: 左操作数
+    Expression* rhs = nullptr;          // BINARY: 右操作数
+    vector<Expression*> args;           // CALL: 实参; SHAPE: 各维
+
+    // 以下由语义分析填写.
+    Type type = Type::ERROR;
+    const Builtin* builtin = nullptr;   // CALL: 选中的内建重载, 不是内建时为空
 };
 
-// ---------------------------------------------------------------- 语句
+/* 源码里写出的类型. 张量可以不带形状, 此时由编译器推导. */
+struct TypeSpec {
+    Type kind = Type::VOID;
+    bool shaped = false;        // 是否写了方括号
+    vector<Expression*> dims;   // 各维的表达式, 含 UNKNOWN
+    SourceLoc loc;
+};
 
-/* 语句节点的种类. loc 取哪个 Token 见每个取值后面的注释, 字段用法见 struct Statement. */
+/* 语句节点的种类. */
 enum class StatementKind {
     BLOCK,     // { ... }. loc 取 '{'
-    EMPTY,     // 空语句 ;. loc 取 ';'
-    EXPR,      // Expression ;. loc 取表达式起点
-    ASSIGN,    // ID = Expression ;. loc 取左侧名字 Token
-    DECL,      // [const] int ID [= Expression] ;. loc 取变量名 Token
-    IF,        // if (cond) then [else]; else 归属最近的 if. loc 取 'if'
-    WHILE,     // while (cond) body. loc 取 'while'
-    BREAK,     // break ;. loc 取 'break'
-    CONTINUE,  // continue ;. loc 取 'continue'
-    RETURN,    // return [Expression] ;. loc 取 'return'
+    EMPTY,     // 空语句 ;
+    EXPR,      // Expr ;. loc 取表达式起点
+    ASSIGN,    // ID = Expr ;. loc 取左侧名字
+    DECL,      // [const] Type ID = Expr ;. loc 取变量名
+    IF,        // loc 取 'if'
+    WHILE,     // loc 取 'while'
+    BREAK,
+    CONTINUE,
+    RETURN,
 };
 
 /* 语句节点. kind 决定下面哪些字段有效. */
 struct Statement {
     StatementKind kind = StatementKind::EMPTY;
-    SourceLoc loc;  // 报错位置
+    SourceLoc loc;
 
-                                        // BLOCK: 块内语句, 源码顺序. 进入 BLOCK 开一个新作用域, 函数体最外层除外.
-    vector<Statement*> stmts;
-    SourceLoc rbrace_loc;               // BLOCK: '}' 的位置, "int 函数缺少返回" 报这一行
+    vector<Statement*> stmts;        // BLOCK
+    SourceLoc rbrace_loc;            // BLOCK: '}' 的位置, 缺少返回值时报这里
 
-    string name;                        // ASSIGN: 被赋值的变量; DECL: 声明的变量
-    bool is_const = false;              // DECL: 是否 const int.
-    Expression* expr = nullptr;         // EXPR: 表达式; ASSIGN: 右值; DECL: 初值; RETURN: 返回值.
-                                        // DECL 与 RETURN 的表达式可以为空, 其余种类该字段必非空.
-    Expression* cond = nullptr;         // IF / WHILE: 条件
-    Statement* then_stmt = nullptr;     // IF: 条件为真时执行的分支
-    Statement* else_stmt = nullptr;     // IF: 条件为假时的分支, 无 else 时为空
-    Statement* body = nullptr;          // WHILE: 循环体
-};
-
-// ---------------------------------------------------------------- 顶层
-
-/* 函数的返回类型. 形参一律 int. */
-enum class Type {
-    INT,
-    VOID,
+    string name;                     // ASSIGN / DECL: 变量名
+    TypeSpec spec;                   // DECL: 声明的类型
+    bool is_const = false;           // DECL
+    Expression* expr = nullptr;      // EXPR / ASSIGN / DECL / RETURN, 只有 RETURN 可以为空
+    Expression* cond = nullptr;      // IF / WHILE
+    Statement* then_stmt = nullptr;  // IF
+    Statement* else_stmt = nullptr;  // IF, 可以为空
+    Statement* body = nullptr;       // WHILE
 };
 
 struct Parameter {
+    TypeSpec spec;
     string name;
-    SourceLoc loc;                  // 形参名的位置
+    SourceLoc loc;
 };
 
 struct Func {
-    Type return_type = Type::INT;
+    TypeSpec ret;
     string name;
-    SourceLoc loc;                  // 函数名 Token
-    vector<Parameter> params;       // 形参, 都是 int
-    // 函数体, kind 一定是 BLOCK. 注意！形参与函数体最外层语句共用同一个作用域, 所以 `int f(int a) { int a = 1; }` 是重复声明.
+    SourceLoc loc;
+    vector<Parameter> params;
     Statement* body = nullptr;
+
+    // 由语义分析填写: 形参形状里首次出现的名字, 调用时由实参形状反推.
+    vector<string> implicit_dims;
 };
 
-/* 一个ToyC源文件最顶层节点。 */
+/* 层里的可训练权重. */
+struct Weight {
+    TypeSpec spec;
+    string name;
+    string init;  // 初始化方式, 空串表示按秩取默认值
+    SourceLoc loc;
+};
+
+/* 层的实例, 出现在层内部或文件顶层. */
+struct Instance {
+    string layer;
+    string name;
+    vector<Expression*> args;
+    SourceLoc layer_loc;
+    SourceLoc loc;
+};
+
+struct Layer {
+    string name;
+    SourceLoc loc;
+    vector<Parameter> dims;
+    vector<Weight*> weights;
+    vector<Instance*> instances;
+    vector<Func*> methods;  // 语义分析保证恰好一个, 名为 forward
+};
+
+/* 整个源文件. 层与实例按源码顺序, 只能引用前面已经定义的层, 因此不会成环. */
 struct Unit {
-    vector<Func*> funcs;            // 源码顺序, 至少一个
-    SourceLoc end_loc;              // 文件末尾 Eof Token 的位置, "缺少 main" 报这一行
+    vector<Statement*> consts;
+    vector<Layer*> layers;
+    vector<Instance*> instances;
+    vector<Func*> funcs;
 };
 
-/* 创建一个 kind 与 loc 已填好、其余字段为默认值的表达式节点. */
+/* 创建一个 kind 与 loc 已填好、其余字段为默认值的节点. */
 Expression* create_expression_node(ExpKind kind, SourceLoc loc);
-/* 创建一个 kind 与 loc 已填好、其余字段为默认值的语句节点. */
 Statement* create_statement_node(StatementKind kind, SourceLoc loc);
 
+const char* type_name(Type type);
+const char* unary_name(UnaryOp op);
+const char* binary_name(BinaryOp op);
 
-/*  调试用: 把整棵 AST 缩进打印出来, 每个节点一行. 不是评测输出, 写到哪里由调用方决定.
+/* 把表达式或类型还原成源码形式, 用于报错和 AST 打印. */
+string format_expression(const Expression* expr);
+string format_spec(const TypeSpec& spec);
 
-    输出格式:
-      · 每行是 缩进 + 角色前缀 + 节点行, 每层嵌套缩进两格, 位置一律 @行:列 (1-based).
-      · 节点行含 种类, 名称或运算符或常量值; Func 行先返回类型后名字,
-        Decl 行给出 const 与 int, Unit 行给出 end= 文件末尾位置,
-        Block 行给出 end= '}' 的位置, "int 函数缺少返回" 按它报错.
-      · 有角色区分的子节点带前缀: Binary 的 left:/right:, Call 的 arg0:/arg1:,
-        If 与 While 的 cond:/then:/else:/body:; If 没有 else 时补一行 else: <empty>.
-    样例:
-      Unit end=6:1
-        Func int main @1:1
-          Block @1:17 end=6:1
-            Decl int a @2:5
-              Number 1 @2:9
-            If @3:5
-              cond: Variable i @3:11
-              then: Block @3:14 end=5:5
-                Break @4:9
-              else: <empty>
-    调用前提: 语法无错, 树是完整可用的; 空指针一律按 <null> 占位打印. */
-void dump_syntax_tree(Unit* unit, ostream& out);
+/* 把整棵 AST 缩进打印出来, 每个节点一行, 带 @行:列. 调用前提是语法无错. */
+void dump_syntax_tree(const Unit* unit, ostream& out);

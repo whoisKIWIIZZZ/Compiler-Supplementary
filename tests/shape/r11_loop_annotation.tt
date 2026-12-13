@@ -1,0 +1,8 @@
+void f(Tensor[8, 8] x, int n) {
+    Tensor[8, 8] y = x;
+    while (n > 0) {
+        y = reshape(y, [4, 16]);
+        n = n - 1;
+    }
+    print(sum(y));
+}

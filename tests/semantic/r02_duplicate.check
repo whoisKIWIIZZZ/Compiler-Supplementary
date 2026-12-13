@@ -1,0 +1,4 @@
+reject
+r02_duplicate.tt:2:9: error: 重复定义: a
+        int a = 1;
+            ^

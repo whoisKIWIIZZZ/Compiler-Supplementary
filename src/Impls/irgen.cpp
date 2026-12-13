@@ -1,631 +1,647 @@
-/*  第三部分 · AST -> LLVM IR. 函数与网页第三部分的算法一一对应.
-    变量一律 alloca / load / store, phi 留给第五部分的 mem2reg. */
 #include "headers/irgen.h"
 
-#include <cstdint>
 #include <map>
-#include <string>
-#include <vector>
+#include <unordered_map>
 
-#include "headers/ir_builder.h"
+#include "headers/ir_util.h"
+#include "headers/mem2reg.h"
 using namespace std;
 
-// ---------------------------------------------------------------- 算法 1: 作用域栈
+/* 一个名字在 IR 里对应的东西. 各字段按名字的种类使用, 其余为空. */
+struct Slot {
+    Value* alloca = nullptr;                // 可变变量
+    Value* direct = nullptr;                // 维度变量, 直接就是一个值
+    const Expression* constant = nullptr;   // 全局常量的初值, 用到时就地展开
+    Type constant_type = Type::INT;
+    const WeightInfo* weight = nullptr;
+    InstanceInfo* instance = nullptr;
+    Function* func = nullptr;
 
-/* 作用域栈, 每层是 变量名 -> 它的 alloca. 栈底是函数最外层 (形参与函数体共用). */
-struct SymbolTable {
-    vector<map<string, Value*>> scopes;
+    // 变量声明里的形状标注. 标注对变量的整个生命期有效, 每次赋值都要满足.
+    bool shaped = false;
+    vector<Value*> dims;
 };
 
-/* 进入一个新的块作用域. */
-void push_scope(SymbolTable& st) {
-    st.scopes.push_back({});
+struct LoopContext {
+    BasicBlock* header = nullptr;
+    BasicBlock* follow = nullptr;
+};
+
+class IRGenerator {
+  public:
+    Module* generate(const Unit* unit);
+
+  private:
+    Module* module_ = new Module;
+    Function* func_ = nullptr;
+    const Func* source_ = nullptr;
+    BasicBlock* block_ = nullptr;
+    vector<unordered_map<string, Slot>> scopes_;
+    vector<LoopContext> loops_;
+    map<string, LayerInfo*> layers_;
+
+    Slot* lookup(const string& name);
+    Poly lower_poly(const Expression* expr);
+    vector<Poly> lower_polys(const vector<Expression*>& dims);
+    Function* create_function(const Func* fn, const string& name);
+    InstanceInfo* create_instance(const Instance* inst);
+    void lower_layer(const Layer* layer);
+    void lower_function(const Func* fn, Function* f);
+    void bind_dimension(const string& name);
+
+    Value* emit(Opcode op, IRType type, const vector<Value*>& ops, SourceLoc loc);
+    void emit_branch(BasicBlock* target, SourceLoc loc);
+    void emit_fork(Value* cond, BasicBlock* yes, BasicBlock* no, BasicBlock* merge, SourceLoc loc);
+    Value* create_alloca(IRType type, const string& hint, SourceLoc loc);
+    Value* convert(Value* v, IRType want);
+    Value* emit_assert(Value* v, const vector<Value*>& dims, const string& purpose, SourceLoc loc);
+    vector<Value*> lower_dims(const vector<Expression*>& dims);
+
+    Value* lower_expression(const Expression* expr);
+    Value* lower_variable(const Expression* expr);
+    Value* lower_unary(const Expression* expr);
+    Value* lower_binary(const Expression* expr);
+    Value* lower_logical(const Expression* expr);
+    Value* lower_call(const Expression* expr);
+    Value* lower_builtin(const Expression* expr);
+
+    void lower_statement(const Statement* stmt);
+    void lower_scoped(const Statement* stmt);
+    void lower_decl(const Statement* stmt);
+    void lower_assign(const Statement* stmt);
+    void lower_return(const Statement* stmt);
+    void lower_if(const Statement* stmt);
+    void lower_while(const Statement* stmt);
+};
+
+IRType lower_type(Type type) {
+    switch (type) {
+        case Type::INT:
+        case Type::DIM: return IRType::INT;
+        case Type::FLOAT: return IRType::FLOAT;
+        case Type::TENSOR: return IRType::TENSOR;
+        case Type::INDEX: return IRType::INDEX;
+        case Type::STRING: return IRType::TEXT;
+        default: return IRType::VOID;
+    }
 }
 
-/* 离开当前块作用域, 里面声明的名字随之失效. */
-void pop_scope(SymbolTable& st) {
-    st.scopes.pop_back();
-}
-
-/* 在当前作用域登记 name -> addr. 同名时覆盖, 重复声明由语义分析负责报错. */
-void declare(SymbolTable& st, const string& name, Value* addr) {
-    map<string, Value*>& scope = st.scopes.back();
-    scope[name] = addr;
-}
-
-/* 从栈顶往下找, 返回最近声明的 alloca (内层遮蔽外层); 找不到返回 nullptr. */
-Value* lookup(SymbolTable& st, const string& name) {
-    for (int i = static_cast<int>(st.scopes.size()) - 1; i >= 0; --i) {
-        map<string, Value*>& scope = st.scopes[i];
-        auto it = scope.find(name);
-        if (it != scope.end()) {
-            return it->second;
+Slot* IRGenerator::lookup(const string& name) {
+    for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
+        auto found = scope->find(name);
+        if (found != scope->end()) {
+            return &found->second;
         }
     }
     return nullptr;
 }
 
-// ---------------------------------------------------------------- 上下文
-
-/* 一层循环: continue 跳 head, break 跳 exit. */
-struct LoopContext {
-    BasicBlock* head;
-    BasicBlock* exit;
-};
-
-/* IR 生成的全部状态. b.func 是当前函数, b.block 是当前块. */
-struct CodegenContext {
-    Module* module = nullptr;
-    IRBuilder b;
-    SymbolTable symbol_table;
-    vector<LoopContext> loop_stack;
-};
-
-// ---------------------------------------------------------------- 基本块排布
-
-/* 建一个基本块但先不放进函数. 等生成代码真正走进它时再由 enter_block 追加到末尾,
-   这样块的排列顺序就是源码顺序, 后端可以省掉很多跳到下一块的 j. */
-BasicBlock* make_block(Function* f, const string& hint) {
-    BasicBlock* bb = add_block(f, hint);
-    f->blocks.pop_back();
-    return bb;
-}
-
-/* 把 bb 追加到当前函数末尾, 并设为当前块. */
-void enter_block(CodegenContext& ctx, BasicBlock* bb) {
-    ctx.b.func->blocks.push_back(bb);
-    ctx.b.setBlock(bb);
-}
-
-// ---------------------------------------------------------------- 常量折叠
-
-/* 32 位补码回绕: 先截到低 32 位, 再按有符号解释. */
-int wrap32(long long v) {
-    uint32_t low = static_cast<uint32_t>(v);
-    return static_cast<int>(low);
-}
-
-/* 两个常量的算术运算能否在编译期算出. 除零与 INT_MIN / -1 留到运行期. */
-bool can_fold(Opcode op, int lhs, int rhs) {
-    if (op != Opcode::SDIV && op != Opcode::SREM) {
-        return true;
-    }
-    if (rhs == 0) {
-        return false;
-    }
-    if (lhs == INT32_MIN && rhs == -1) {
-        return false;
-    }
-    return true;
-}
-
-/* 编译期计算 lhs op rhs, 调用前已用 can_fold 检查过. 加减乘按 64 位算再回绕. */
-int fold_arith(Opcode op, int lhs, int rhs) {
-    long long a = lhs;
-    long long b = rhs;
-    switch (op) {
-        case Opcode::ADD: return wrap32(a + b);
-        case Opcode::SUB: return wrap32(a - b);
-        case Opcode::MUL: return wrap32(a * b);
-        case Opcode::SDIV: return lhs / rhs;
-        case Opcode::SREM: return lhs % rhs;
-        default: return 0;
-    }
-}
-
-// ---------------------------------------------------------------- 表达式 (算法 5, 6)
-
-Value* emit_expression(CodegenContext& ctx, Expression* e);
-
-/* 5.1 一元运算: + 不变; - 是 sub 0, v; ! 是 zext(icmp eq v, 0). 操作数是常量时直接折叠. */
-Value* emit_unary(CodegenContext& ctx, UnaryOp op, Value* v) {
-    bool is_const = (v->kind == ValueKind::CONST);
-
-    if (op == UnaryOp::PLUS) {
-        return v;
-    }
-
-    if (op == UnaryOp::MINUS) {
-        if (is_const) {
-            return const_i32(wrap32(-static_cast<long long>(v->const_val)));
+/* 把签名里的维度表达式求成多项式. 全局常量展开成它的值, 维度变量成为符号. */
+Poly IRGenerator::lower_poly(const Expression* expr) {
+    switch (expr->kind) {
+        case ExpKind::NUMBER: return make_poly(expr->value);
+        case ExpKind::VARIABLE: {
+            const Slot* slot = lookup(expr->name);
+            if (slot != nullptr && slot->constant != nullptr) {
+                return lower_poly(slot->constant);
+            }
+            return make_symbol(expr->name);
         }
-        return ctx.b.binary(Opcode::SUB, const_i32(0), v);
-    }
-
-    // 走到这里是逻辑非.
-    if (is_const) {
-        return const_i32(v->const_val == 0 ? 1 : 0);
-    }
-    Value* cmp = ctx.b.icmp(ICmpPred::EQ, v, const_i32(0));
-    return ctx.b.zext(cmp);
-}
-
-/* 关系运算符 -> icmp 谓词. 只对 LT GT LE GE EQ NE 调用. */
-ICmpPred relation_pred(BinaryOp op) {
-    switch (op) {
-        case BinaryOp::LT: return ICmpPred::SLT;
-        case BinaryOp::GT: return ICmpPred::SGT;
-        case BinaryOp::LE: return ICmpPred::SLE;
-        case BinaryOp::GE: return ICmpPred::SGE;
-        case BinaryOp::EQ: return ICmpPred::EQ;
-        default: return ICmpPred::NE;
-    }
-}
-
-/* 是不是 < > <= >= == != 中的一个. */
-bool is_relation(BinaryOp op) {
-    switch (op) {
-        case BinaryOp::LT:
-        case BinaryOp::GT:
-        case BinaryOp::LE:
-        case BinaryOp::GE:
-        case BinaryOp::EQ:
-        case BinaryOp::NE: return true;
-        default: return false;
+        case ExpKind::UNARY: {
+            const Poly operand = lower_poly(expr->lhs);
+            if (expr->unary_op == UnaryOp::MINUS) {
+                return make_poly(0) - operand;
+            }
+            return expr->unary_op == UnaryOp::PLUS ? operand : unknown_poly();
+        }
+        case ExpKind::BINARY: {
+            const Poly left = lower_poly(expr->lhs);
+            const Poly right = lower_poly(expr->rhs);
+            switch (expr->binary_op) {
+                case BinaryOp::ADD: return left + right;
+                case BinaryOp::SUB: return left - right;
+                case BinaryOp::MUL: return left * right;
+                case BinaryOp::DIV: return divide_floor(left, right);
+                case BinaryOp::MOD: return left - right * divide_floor(left, right);
+                default: return unknown_poly();
+            }
+        }
+        default: return unknown_poly();
     }
 }
 
-/* 两个常量按 icmp 谓词比较, 结果是 0 或 1. */
-int fold_relation(ICmpPred pred, int lhs, int rhs) {
-    bool result = false;
-    switch (pred) {
-        case ICmpPred::EQ: result = (lhs == rhs); break;
-        case ICmpPred::NE: result = (lhs != rhs); break;
-        case ICmpPred::SLT: result = (lhs < rhs); break;
-        case ICmpPred::SGT: result = (lhs > rhs); break;
-        case ICmpPred::SLE: result = (lhs <= rhs); break;
-        case ICmpPred::SGE: result = (lhs >= rhs); break;
+vector<Poly> IRGenerator::lower_polys(const vector<Expression*>& dims) {
+    vector<Poly> polys;
+    for (const Expression* dim : dims) {
+        polys.push_back(lower_poly(dim));
     }
-    return result ? 1 : 0;
+    return polys;
 }
 
-/*  算法 6: 条件求值
+/* 建函数对象并填好签名, 函数体留到 lower_function 再生成, 这样函数可以先用后定义. */
+Function* IRGenerator::create_function(const Func* fn, const string& name) {
+    Function* f = new Function;
+    f->name = name;
+    f->loc = fn->loc;
+    f->ret_type = lower_type(fn->ret.kind);
+    f->ret_shape = {fn->ret.shaped, lower_polys(fn->ret.dims)};
+    f->implicit_dims = fn->implicit_dims;
 
-    输入:
-      · e: 条件表达式, 结果按 "非 0 为真" 解释.
-      · true_bb, false_bb: 为真 / 为假时的跳转目标.
+    for (const Parameter& param : fn->params) {
+        Value* arg = new Value;
+        arg->kind = ValueKind::ARG;
+        arg->type = lower_type(param.spec.kind);
+        arg->loc = param.loc;
+        arg->hint = param.name;
+        arg->name = unique_name(f, param.name);
+        f->args.push_back(arg);
+        f->arg_shapes.push_back({param.spec.shaped, lower_polys(param.spec.dims)});
+        f->dim_args.push_back(param.spec.kind == Type::DIM);
+    }
+    return f;
+}
+
+InstanceInfo* IRGenerator::create_instance(const Instance* inst) {
+    InstanceInfo* info = new InstanceInfo;
+    info->name = inst->name;
+    info->layer = layers_.at(inst->layer);
+    info->args = lower_polys(inst->args);
+    info->loc = inst->loc;
+
+    Slot slot;
+    slot.instance = info;
+    slot.func = info->layer->forward;
+    scopes_.back()[inst->name] = slot;
+    return info;
+}
+
+Module* IRGenerator::generate(const Unit* unit) {
+    scopes_.emplace_back();
+    for (const Statement* stmt : unit->consts) {
+        Slot slot;
+        slot.constant = stmt->expr;
+        slot.constant_type = stmt->spec.kind;
+        scopes_.back()[stmt->name] = slot;
+    }
+
+    vector<Function*> created;
+    for (const Func* fn : unit->funcs) {
+        Slot slot;
+        slot.func = create_function(fn, fn->name);
+        scopes_.back()[fn->name] = slot;
+        created.push_back(slot.func);
+    }
+    for (const Layer* layer : unit->layers) {
+        lower_layer(layer);
+    }
+    for (const Instance* inst : unit->instances) {
+        module_->instances.push_back(create_instance(inst));
+    }
+    for (size_t i = 0; i < created.size(); ++i) {
+        lower_function(unit->funcs[i], created[i]);
+    }
+    return module_;
+}
+
+void IRGenerator::lower_layer(const Layer* layer) {
+    LayerInfo* info = new LayerInfo;
+    info->name = layer->name;
+    scopes_.emplace_back();
+    for (const Parameter& dim : layer->dims) {
+        info->dims.push_back(dim.name);
+    }
+
+    info->weights.reserve(layer->weights.size());
+    for (const Weight* weight : layer->weights) {
+        // 没写初始化方式时: 向量通常是偏置, 取 0; 矩阵和卷积核取 kaiming.
+        string init = weight->init;
+        if (init.empty()) {
+            init = weight->spec.dims.size() <= 1 ? "zeros" : "kaiming";
+        }
+        info->weights.push_back({weight->name, init, weight->loc, lower_polys(weight->spec.dims)});
+
+        Slot slot;
+        slot.weight = &info->weights.back();
+        scopes_.back()[weight->name] = slot;
+    }
+    for (const Instance* inst : layer->instances) {
+        info->instances.push_back(create_instance(inst));
+    }
+
+    const Func* forward = layer->methods[0];
+    info->forward = create_function(forward, layer->name + ".forward");
+    info->forward->layer = info;
+    lower_function(forward, info->forward);
+
+    scopes_.pop_back();
+    layers_[layer->name] = info;
+    module_->layers.push_back(info);
+}
+
+/* 在入口块读出一个维度变量. 没用到的会被死代码消除删掉. */
+void IRGenerator::bind_dimension(const string& name) {
+    Value* dim = emit(Opcode::DIM, IRType::INT, {}, func_->loc);
+    dim->text = name;
+    dim->hint = name;
+    Slot slot;
+    slot.direct = dim;
+    scopes_.back()[name] = slot;
+}
+
+/*  生成一个函数体
+
     过程:
-      · && : lhs 为假直接去 false_bb, 为真才进 and.rhs 块再看 rhs; || 对称.
-      · ! : 交换两个目标后递归, 不生成任何指令.
-      · 关系运算: icmp 后直接 br, 不经过 zext.
-      · 常量: 直接 br 到对应目标.
-      · 其余: 求出 i32 值后与 0 比较.
-    输出: 无返回值. 出口时当前块已经以 br 结尾. */
-void emit_cond(CodegenContext& ctx, Expression* e, BasicBlock* true_bb, BasicBlock* false_bb) {
-    IRBuilder& b = ctx.b;
+      · 入口块依次读出层的维度和隐式维度, 再把其余形参存进 alloca.
+      · 翻译语句. 函数尾部没有终结指令时补一条 ret, 语义分析保证只有 void 函数会这样.
+      · 删掉 return / break 之后产生的不可达块, 再做 mem2reg. */
+void IRGenerator::lower_function(const Func* fn, Function* f) {
+    func_ = f;
+    source_ = fn;
+    block_ = add_block(f, "entry");
+    scopes_.emplace_back();
 
-    if (e->kind == ExpKind::BINARY && e->binary_op == BinaryOp::AND) {
-        // lhs 为真才需要看 rhs.
-        BasicBlock* rhs_bb = make_block(b.func, "and.rhs");
-        emit_cond(ctx, e->lhs, rhs_bb, false_bb);
-        enter_block(ctx, rhs_bb);
-        emit_cond(ctx, e->rhs, true_bb, false_bb);
-        return;
-    }
-
-    if (e->kind == ExpKind::BINARY && e->binary_op == BinaryOp::OR) {
-        // lhs 为假才需要看 rhs.
-        BasicBlock* rhs_bb = make_block(b.func, "or.rhs");
-        emit_cond(ctx, e->lhs, true_bb, rhs_bb);
-        enter_block(ctx, rhs_bb);
-        emit_cond(ctx, e->rhs, true_bb, false_bb);
-        return;
-    }
-
-    if (e->kind == ExpKind::UNARY && e->unary_op == UnaryOp::NOT) {
-        emit_cond(ctx, e->lhs, false_bb, true_bb);
-        return;
-    }
-
-    if (e->kind == ExpKind::BINARY && is_relation(e->binary_op)) {
-        Value* lhs = emit_expression(ctx, e->lhs);
-        Value* rhs = emit_expression(ctx, e->rhs);
-        ICmpPred pred = relation_pred(e->binary_op);
-
-        // 两边都是常量, 编译期就知道往哪跳.
-        if (lhs->kind == ValueKind::CONST && rhs->kind == ValueKind::CONST) {
-            int lhs_value = static_cast<int>(lhs->const_val);
-            int rhs_value = static_cast<int>(rhs->const_val);
-            int taken = fold_relation(pred, lhs_value, rhs_value);
-            b.br(taken != 0 ? true_bb : false_bb);
-            return;
-        }
-
-        Value* cmp = b.icmp(pred, lhs, rhs);
-        b.condBr(cmp, true_bb, false_bb);
-        return;
-    }
-
-    // 其余表达式: 先求值, 再看是否非 0.
-    Value* v = emit_expression(ctx, e);
-    if (v->kind == ValueKind::CONST) {
-        b.br(v->const_val != 0 ? true_bb : false_bb);
-        return;
-    }
-    Value* cmp = b.icmp(ICmpPred::NE, v, const_i32(0));
-    b.condBr(cmp, true_bb, false_bb);
-}
-
-/*  5.4: && 与 || 当值用. 借 emit_cond 跳到两个块, 分别往一个临时 alloca 存 1 和 0,
-    在 merge 块 load 出来. 不用 phi, 保持第三部分只有 alloca / load / store. */
-Value* emit_logic(CodegenContext& ctx, Expression* e) {
-    IRBuilder& b = ctx.b;
-
-    Value* slot = b.createEntryAlloca("bool");
-    BasicBlock* true_bb = make_block(b.func, "bool.true");
-    BasicBlock* false_bb = make_block(b.func, "bool.false");
-    BasicBlock* merge_bb = make_block(b.func, "bool.end");
-
-    emit_cond(ctx, e, true_bb, false_bb);
-
-    enter_block(ctx, true_bb);
-    b.store(const_i32(1), slot);
-    b.br(merge_bb);
-
-    enter_block(ctx, false_bb);
-    b.store(const_i32(0), slot);
-    b.br(merge_bb);
-
-    enter_block(ctx, merge_bb);
-    return b.load(slot);
-}
-
-/* 二元运算符 -> 算术 Opcode. 只对 ADD SUB MUL DIV MOD 调用. */
-Opcode arith_opcode(BinaryOp op) {
-    switch (op) {
-        case BinaryOp::ADD: return Opcode::ADD;
-        case BinaryOp::SUB: return Opcode::SUB;
-        case BinaryOp::MUL: return Opcode::MUL;
-        case BinaryOp::DIV: return Opcode::SDIV;
-        default: return Opcode::SREM;
-    }
-}
-
-/* 二元运算: 逻辑运算转给 emit_logic, 关系运算 icmp + zext, 算术运算直接一条指令.
-   左右操作数从左到右求值; 两边都是常量时折叠. */
-Value* emit_binary(CodegenContext& ctx, Expression* e) {
-    IRBuilder& b = ctx.b;
-
-    if (e->binary_op == BinaryOp::AND || e->binary_op == BinaryOp::OR) {
-        return emit_logic(ctx, e);
-    }
-
-    Value* lhs = emit_expression(ctx, e->lhs);
-    Value* rhs = emit_expression(ctx, e->rhs);
-    bool both_const = (lhs->kind == ValueKind::CONST && rhs->kind == ValueKind::CONST);
-
-    if (is_relation(e->binary_op)) {
-        ICmpPred pred = relation_pred(e->binary_op);
-        if (both_const) {
-            int lhs_value = static_cast<int>(lhs->const_val);
-            int rhs_value = static_cast<int>(rhs->const_val);
-            return const_i32(fold_relation(pred, lhs_value, rhs_value));
-        }
-        Value* cmp = b.icmp(pred, lhs, rhs);
-        return b.zext(cmp);
-    }
-
-    Opcode op = arith_opcode(e->binary_op);
-    if (both_const) {
-        int lhs_value = static_cast<int>(lhs->const_val);
-        int rhs_value = static_cast<int>(rhs->const_val);
-        if (can_fold(op, lhs_value, rhs_value)) {
-            return const_i32(fold_arith(op, lhs_value, rhs_value));
+    if (f->layer != nullptr) {
+        for (const string& name : f->layer->dims) {
+            bind_dimension(name);
         }
     }
-    return b.binary(op, lhs, rhs);
+    for (const string& name : f->implicit_dims) {
+        bind_dimension(name);
+    }
+    for (size_t i = 0; i < f->args.size(); ++i) {
+        if (f->dim_args[i]) {
+            Slot slot;
+            slot.direct = f->args[i];
+            scopes_.back()[fn->params[i].name] = slot;
+        }
+    }
+    for (size_t i = 0; i < f->args.size(); ++i) {
+        const Parameter& param = fn->params[i];
+        if (f->dim_args[i]) {
+            continue;
+        }
+        Slot slot;
+        slot.alloca = create_alloca(f->args[i]->type, param.name, param.loc);
+        slot.shaped = param.spec.shaped;
+        slot.dims = lower_dims(param.spec.dims);
+        emit(Opcode::STORE, IRType::VOID, {f->args[i], slot.alloca}, param.loc);
+        scopes_.back()[param.name] = slot;
+    }
+
+    for (const Statement* stmt : fn->body->stmts) {
+        lower_statement(stmt);
+    }
+    if (terminator(block_) == nullptr) {
+        emit(Opcode::RET, IRType::VOID, {}, fn->body->rbrace_loc);
+    }
+
+    scopes_.pop_back();
+    prune_blocks(f);
+    mem2reg(f);
+    module_->funcs.push_back(f);
 }
 
-/* 函数调用: 实参从左到右求值后 call. void 函数的结果不会被当值用 (语义保证),
-   为防万一仍返回常量 0, 让调用方拿到一个合法的 i32. */
-Value* emit_call(CodegenContext& ctx, Expression* e) {
+// ---------------------------------------------------------------- 指令
+
+Value* IRGenerator::emit(Opcode op, IRType type, const vector<Value*>& ops, SourceLoc loc) {
+    Value* x = make_inst(op, type, func_, "");
+    x->loc = loc;
+    for (Value* v : ops) {
+        add_operand(x, v);
+    }
+    append_inst(block_, x);
+    return x;
+}
+
+void IRGenerator::emit_branch(BasicBlock* target, SourceLoc loc) {
+    Value* jump = emit(Opcode::BR, IRType::VOID, {}, loc);
+    jump->blocks = {target};
+}
+
+void IRGenerator::emit_fork(Value* cond, BasicBlock* yes, BasicBlock* no, BasicBlock* merge,
+                            SourceLoc loc) {
+    Value* fork = emit(Opcode::CONDBR, IRType::VOID, {cond}, loc);
+    fork->blocks = {yes, no};
+    fork->merge = merge;
+}
+
+/* alloca 统一放在入口块开头, 连续排列. */
+Value* IRGenerator::create_alloca(IRType type, const string& hint, SourceLoc loc) {
+    Value* slot = make_inst(Opcode::ALLOCA, IRType::PTR, func_, hint);
+    slot->elem = type;
+    slot->loc = loc;
+
+    BasicBlock* entry = func_->blocks[0];
+    size_t at = 0;
+    while (at < entry->insts.size() && entry->insts[at]->op == Opcode::ALLOCA) {
+        ++at;
+    }
+    slot->parent = entry;
+    entry->insts.insert(entry->insts.begin() + at, slot);
+    return slot;
+}
+
+/* 隐式转换, 语义分析保证只会是 int 到 float. */
+Value* IRGenerator::convert(Value* v, IRType want) {
+    if (v->type == IRType::INT && want == IRType::FLOAT) {
+        return emit(Opcode::TOFLOAT, IRType::FLOAT, {v}, v->loc);
+    }
+    return v;
+}
+
+Value* IRGenerator::emit_assert(Value* v, const vector<Value*>& dims, const string& purpose,
+                                SourceLoc loc) {
+    vector<Value*> ops = {v};
+    ops.insert(ops.end(), dims.begin(), dims.end());
+    Value* check = emit(Opcode::ASSERT, v->type, ops, loc);
+    check->purpose = purpose;
+    return check;
+}
+
+vector<Value*> IRGenerator::lower_dims(const vector<Expression*>& dims) {
+    vector<Value*> values;
+    for (const Expression* dim : dims) {
+        if (dim->kind == ExpKind::UNKNOWN) {
+            Value* unknown = new Value;
+            unknown->kind = ValueKind::UNKNOWN;
+            values.push_back(unknown);
+        } else {
+            values.push_back(lower_expression(dim));
+        }
+    }
+    return values;
+}
+
+// ---------------------------------------------------------------- 表达式
+
+Value* IRGenerator::lower_expression(const Expression* expr) {
+    switch (expr->kind) {
+        case ExpKind::NUMBER: {
+            Value* number = make_number(expr->value);
+            number->loc = expr->loc;
+            return number;
+        }
+        case ExpKind::REAL: {
+            Value* real = make_real(expr->real, expr->name);
+            real->loc = expr->loc;
+            return real;
+        }
+        case ExpKind::TEXT: {
+            Value* text = new Value;
+            text->kind = ValueKind::CONST;
+            text->type = IRType::TEXT;
+            text->text = expr->name;
+            return text;
+        }
+        case ExpKind::VARIABLE: return lower_variable(expr);
+        case ExpKind::UNARY: return lower_unary(expr);
+        case ExpKind::BINARY: return lower_binary(expr);
+        case ExpKind::CALL:
+            return expr->builtin != nullptr ? lower_builtin(expr) : lower_call(expr);
+        case ExpKind::SHAPE:
+        case ExpKind::UNKNOWN: break;
+    }
+    return nullptr;
+}
+
+Value* IRGenerator::lower_variable(const Expression* expr) {
+    const Slot* slot = lookup(expr->name);
+    if (slot->direct != nullptr) {
+        return slot->direct;
+    }
+    if (slot->constant != nullptr) {
+        return convert(lower_expression(slot->constant), lower_type(slot->constant_type));
+    }
+    if (slot->weight != nullptr) {
+        Value* weight = emit(Opcode::WEIGHT, IRType::TENSOR, {}, expr->loc);
+        weight->text = slot->weight->name;
+        return weight;
+    }
+    return emit(Opcode::LOAD, slot->alloca->elem, {slot->alloca}, expr->loc);
+}
+
+Value* IRGenerator::lower_unary(const Expression* expr) {
+    Value* operand = lower_expression(expr->lhs);
+    switch (expr->unary_op) {
+        case UnaryOp::PLUS: return operand;
+        case UnaryOp::MINUS:
+            return emit(Opcode::SUB, operand->type, {make_number(0), operand}, expr->loc);
+        case UnaryOp::NOT: return emit(Opcode::NOT, IRType::INT, {operand}, expr->loc);
+    }
+    return operand;
+}
+
+Value* IRGenerator::lower_binary(const Expression* expr) {
+    static const map<BinaryOp, Opcode> arithmetic = {
+        {BinaryOp::ADD, Opcode::ADD}, {BinaryOp::SUB, Opcode::SUB},
+        {BinaryOp::MUL, Opcode::MUL}, {BinaryOp::DIV, Opcode::DIV},
+        {BinaryOp::MOD, Opcode::MOD}, {BinaryOp::MATMUL, Opcode::MATMUL},
+    };
+    static const map<BinaryOp, CmpPred> relations = {
+        {BinaryOp::LT, CmpPred::LT}, {BinaryOp::GT, CmpPred::GT}, {BinaryOp::LE, CmpPred::LE},
+        {BinaryOp::GE, CmpPred::GE}, {BinaryOp::EQ, CmpPred::EQ}, {BinaryOp::NE, CmpPred::NE},
+    };
+
+    if (expr->binary_op == BinaryOp::AND || expr->binary_op == BinaryOp::OR) {
+        return lower_logical(expr);
+    }
+
+    Value* left = lower_expression(expr->lhs);
+    Value* right = lower_expression(expr->rhs);
+    auto relation = relations.find(expr->binary_op);
+    if (relation != relations.end()) {
+        Value* result = emit(Opcode::CMP, IRType::INT, {left, right}, expr->loc);
+        result->pred = relation->second;
+        return result;
+    }
+    return emit(arithmetic.at(expr->binary_op), lower_type(expr->type), {left, right}, expr->loc);
+}
+
+/*  短路求值
+
+    用一个临时变量存结果: 先放左边的真假值, 只有左边不能决定结果时才进入 rhs 块重算.
+    a && b 在 a 为真时才算 b, a || b 在 a 为假时才算 b. */
+Value* IRGenerator::lower_logical(const Expression* expr) {
+    Value* slot = create_alloca(IRType::INT, "", expr->loc);
+    Value* left = lower_expression(expr->lhs);
+    Value* truth = emit(Opcode::CMP, IRType::INT, {left, make_number(0)}, expr->loc);
+    truth->pred = CmpPred::NE;
+    emit(Opcode::STORE, IRType::VOID, {truth, slot}, expr->loc);
+
+    BasicBlock* rhs = add_block(func_, "rhs");
+    BasicBlock* merge = add_block(func_, "logic_end");
+    if (expr->binary_op == BinaryOp::AND) {
+        emit_fork(truth, rhs, merge, merge, expr->loc);
+    } else {
+        emit_fork(truth, merge, rhs, merge, expr->loc);
+    }
+
+    block_ = rhs;
+    Value* right = lower_expression(expr->rhs);
+    Value* second = emit(Opcode::CMP, IRType::INT, {right, make_number(0)}, expr->loc);
+    second->pred = CmpPred::NE;
+    emit(Opcode::STORE, IRType::VOID, {second, slot}, expr->loc);
+    emit_branch(merge, expr->loc);
+
+    block_ = merge;
+    return emit(Opcode::LOAD, IRType::INT, {slot}, expr->loc);
+}
+
+Value* IRGenerator::lower_call(const Expression* expr) {
+    const Slot slot = *lookup(expr->name);
     vector<Value*> args;
-    for (Expression* arg : e->args) {
-        Value* v = emit_expression(ctx, arg);
+    for (size_t i = 0; i < expr->args.size(); ++i) {
+        Value* arg = lower_expression(expr->args[i]);
+        args.push_back(convert(arg, slot.func->args[i]->type));
+    }
+
+    Value* call = emit(Opcode::CALL, slot.func->ret_type, args, expr->loc);
+    call->callee = slot.func;
+    call->instance = slot.instance;
+    return call;
+}
+
+/* 内建调用. 形状列表实参展开成多个整数操作数. */
+Value* IRGenerator::lower_builtin(const Expression* expr) {
+    vector<Value*> args;
+    for (size_t i = 0; i < expr->args.size(); ++i) {
+        const Expression* arg = expr->args[i];
+        if (arg->kind == ExpKind::SHAPE) {
+            for (const Expression* dim : arg->args) {
+                args.push_back(lower_expression(dim));
+            }
+            continue;
+        }
+
+        Value* v = lower_expression(arg);
+        if (i < expr->builtin->params.size() && expr->builtin->params[i] == 'f') {
+            v = convert(v, IRType::FLOAT);
+        }
         args.push_back(v);
     }
 
-    Function* callee = find_function(ctx.module, e->name);
-    if (callee == nullptr) {
-        // 调用了不存在的函数, 语义分析本该拦下; 这里只保证 IR 合法.
-        return const_i32(0);
-    }
-
-    Value* result = ctx.b.call(callee, args);
-    if (callee->ret_type == IRType::VOID) {
-        return const_i32(0);
-    }
-    return result;
+    Value* call = emit(Opcode::BUILTIN, lower_type(expr->type), args, expr->loc);
+    call->builtin = expr->builtin;
+    return call;
 }
 
-/* 算法 5: 返回表达式的 i32 结果. 结果可能是常量 (CONST), 调用方要能处理. */
-Value* emit_expression(CodegenContext& ctx, Expression* e) {
-    switch (e->kind) {
-        case ExpKind::NUMBER: {
-            return const_i32(wrap32(e->value));
-        }
-        case ExpKind::VARIABLE: {
-            Value* addr = lookup(ctx.symbol_table, e->name);
-            if (addr == nullptr) {
-                // 未声明的变量, 语义分析本该拦下; 这里按 0 处理.
-                return const_i32(0);
+// ---------------------------------------------------------------- 语句
+
+void IRGenerator::lower_scoped(const Statement* stmt) {
+    scopes_.emplace_back();
+    lower_statement(stmt);
+    scopes_.pop_back();
+}
+
+void IRGenerator::lower_statement(const Statement* stmt) {
+    switch (stmt->kind) {
+        case StatementKind::BLOCK:
+            scopes_.emplace_back();
+            for (const Statement* child : stmt->stmts) {
+                lower_statement(child);
             }
-            return ctx.b.load(addr, e->name);
-        }
-        case ExpKind::UNARY: {
-            Value* v = emit_expression(ctx, e->lhs);
-            return emit_unary(ctx, e->unary_op, v);
-        }
-        case ExpKind::BINARY: {
-            return emit_binary(ctx, e);
-        }
-        case ExpKind::CALL: {
-            return emit_call(ctx, e);
-        }
-    }
-    return const_i32(0);
-}
-
-// ---------------------------------------------------------------- 语句 (算法 4, 7, 8, 6.3)
-
-void emit_statement(CodegenContext& ctx, Statement* s);
-
-/* 依次生成块内语句. 当前块一旦终结 (return / break / continue 之后),
-   本层剩下的语句都不可达, 直接跳过. 作用域由调用方开关. */
-void emit_stmts(CodegenContext& ctx, const vector<Statement*>& stmts) {
-    for (Statement* s : stmts) {
-        if (ctx.b.terminated()) {
-            return;
-        }
-        emit_statement(ctx, s);
-    }
-}
-
-/*  算法 7: if 语句
-
-    输入: s 为 IF 语句, 当前块未终结.
-    过程:
-      · 条件用 emit_cond 直接跳到 then 或 else (无 else 时是 end.if).
-      · 每个分支生成完后若没终结, 补一条 br end.if.
-      · 两个分支都终结时 end.if 没有前驱, 不放进函数, 当前块保持终结状态,
-        让后面的语句被 emit_stmts 当成不可达跳过.
-    输出: 无返回值. 出口时当前块是 end.if, 或者是已终结的分支块. */
-void emit_if(CodegenContext& ctx, Statement* s) {
-    IRBuilder& b = ctx.b;
-    Function* f = b.func;
-
-    BasicBlock* then_bb = make_block(f, "then");
-    BasicBlock* else_bb = nullptr;
-    if (s->else_stmt != nullptr) {
-        else_bb = make_block(f, "else");
-    }
-    BasicBlock* end_bb = make_block(f, "end.if");
-
-    // 无 else 时, 条件为假直接去 end.if.
-    BasicBlock* false_bb = (else_bb != nullptr) ? else_bb : end_bb;
-    emit_cond(ctx, s->cond, then_bb, false_bb);
-
-    // then 分支.
-    enter_block(ctx, then_bb);
-    emit_statement(ctx, s->then_stmt);
-    bool reaches_end = false;
-    if (!b.terminated()) {
-        b.br(end_bb);
-        reaches_end = true;
-    }
-
-    // else 分支.
-    if (else_bb != nullptr) {
-        enter_block(ctx, else_bb);
-        emit_statement(ctx, s->else_stmt);
-        if (!b.terminated()) {
-            b.br(end_bb);
-            reaches_end = true;
-        }
-    } else {
-        reaches_end = true;
-    }
-
-    if (!reaches_end) {
-        // 两个分支都 return / break / continue 了, end.if 没有前驱, 不放进函数.
-        return;
-    }
-    enter_block(ctx, end_bb);
-}
-
-/*  算法 8: while 语句
-
-    输入: s 为 WHILE 语句, 当前块未终结.
-    过程:
-      · 当前块 br 到 while.cond; cond 块里用 emit_cond 跳 while.body 或 while.exit.
-      · 生成循环体前把 (cond, exit) 压进 loop_stack, 供 continue / break 使用.
-      · 循环体结束时若没终结, 补 br while.cond 形成回边.
-    输出: 无返回值. 出口时当前块是 while.exit. */
-void emit_while(CodegenContext& ctx, Statement* s) {
-    IRBuilder& b = ctx.b;
-    Function* f = b.func;
-
-    BasicBlock* cond_bb = make_block(f, "while.cond");
-    BasicBlock* body_bb = make_block(f, "while.body");
-    BasicBlock* exit_bb = make_block(f, "while.exit");
-
-    b.br(cond_bb);
-    enter_block(ctx, cond_bb);
-    emit_cond(ctx, s->cond, body_bb, exit_bb);
-
-    enter_block(ctx, body_bb);
-    ctx.loop_stack.push_back({cond_bb, exit_bb});
-    emit_statement(ctx, s->body);
-    ctx.loop_stack.pop_back();
-    if (!b.terminated()) {
-        b.br(cond_bb);
-    }
-
-    enter_block(ctx, exit_bb);
-}
-
-/* 声明语句: 在入口块开头建 alloca, 有初值就 store. 初值在登记名字之前求值,
-   所以 int a = a; 里右边的 a 指外层的 a. 没有初值时存 0, 让结果可复现. */
-void emit_decl(CodegenContext& ctx, Statement* s) {
-    IRBuilder& b = ctx.b;
-
-    Value* init = nullptr;
-    if (s->expr != nullptr) {
-        init = emit_expression(ctx, s->expr);
-    } else {
-        init = const_i32(0);
-    }
-
-    Value* addr = b.createEntryAlloca(s->name);
-    b.store(init, addr);
-    declare(ctx.symbol_table, s->name, addr);
-}
-
-/* 算法 4: 按语句种类分派. 调用前当前块未终结. */
-void emit_statement(CodegenContext& ctx, Statement* s) {
-    IRBuilder& b = ctx.b;
-
-    switch (s->kind) {
-        case StatementKind::BLOCK: {
-            push_scope(ctx.symbol_table);
-            emit_stmts(ctx, s->stmts);
-            pop_scope(ctx.symbol_table);
+            scopes_.pop_back();
             break;
-        }
-        case StatementKind::EMPTY: {
-            break;
-        }
-        case StatementKind::EXPR: {
-            emit_expression(ctx, s->expr);
-            break;
-        }
-        case StatementKind::ASSIGN: {
-            Value* v = emit_expression(ctx, s->expr);
-            Value* addr = lookup(ctx.symbol_table, s->name);
-            if (addr != nullptr) {
-                b.store(v, addr);
-            }
-            break;
-        }
-        case StatementKind::DECL: {
-            emit_decl(ctx, s);
-            break;
-        }
-        case StatementKind::IF: {
-            emit_if(ctx, s);
-            break;
-        }
-        case StatementKind::WHILE: {
-            emit_while(ctx, s);
-            break;
-        }
-        case StatementKind::BREAK: {
-            if (!ctx.loop_stack.empty()) {
-                b.br(ctx.loop_stack.back().exit);
-            }
-            break;
-        }
+        case StatementKind::EMPTY: break;
+        case StatementKind::EXPR: lower_expression(stmt->expr); break;
+        case StatementKind::DECL: lower_decl(stmt); break;
+        case StatementKind::ASSIGN: lower_assign(stmt); break;
+        case StatementKind::IF: lower_if(stmt); break;
+        case StatementKind::WHILE: lower_while(stmt); break;
+        case StatementKind::RETURN: lower_return(stmt); break;
+        case StatementKind::BREAK:
         case StatementKind::CONTINUE: {
-            if (!ctx.loop_stack.empty()) {
-                b.br(ctx.loop_stack.back().head);
-            }
-            break;
-        }
-        case StatementKind::RETURN: {
-            // void 函数里 return 带了表达式时, 仍然求值但丢掉结果.
-            Value* v = nullptr;
-            if (s->expr != nullptr) {
-                v = emit_expression(ctx, s->expr);
-            }
-            if (b.func->ret_type == IRType::VOID) {
-                b.ret(nullptr);
-            } else if (v == nullptr) {
-                b.ret(const_i32(0));
-            } else {
-                b.ret(v);
-            }
+            const LoopContext loop = loops_.back();
+            emit_branch(stmt->kind == StatementKind::BREAK ? loop.follow : loop.header, stmt->loc);
+            // 后面的语句不可达, 放进一个没有前驱的块, 之后统一删掉.
+            block_ = add_block(func_, "dead");
             break;
         }
     }
 }
 
-// ---------------------------------------------------------------- 函数与程序 (算法 2, 3)
+void IRGenerator::lower_decl(const Statement* stmt) {
+    Value* value = convert(lower_expression(stmt->expr), lower_type(stmt->spec.kind));
+    Slot slot;
+    slot.shaped = stmt->spec.shaped;
+    slot.dims = lower_dims(stmt->spec.dims);
+    if (slot.shaped) {
+        value = emit_assert(value, slot.dims, "变量 " + stmt->name, stmt->loc);
+    }
+    if (value->kind == ValueKind::INST && value->hint.empty()) {
+        value->hint = stmt->name;
+    }
 
-/* 第七节: 运行时库 libtoyc.a 提供的两个外部函数. */
-void declare_externals(Module* m) {
-    add_function(m, "getint", IRType::I32, {}, true);
-    add_function(m, "putint", IRType::VOID, {"x"}, true);
+    slot.alloca = create_alloca(lower_type(stmt->spec.kind), stmt->name, stmt->loc);
+    emit(Opcode::STORE, IRType::VOID, {value, slot.alloca}, stmt->loc);
+    scopes_.back()[stmt->name] = slot;
 }
 
-/* 先为所有用户函数建好签名, 函数体之后再填. 这样调用在定义之前的函数也能找到. */
-void declare_functions(Module* m, Unit* unit) {
-    for (Func* func : unit->funcs) {
-        IRType ret_type = (func->return_type == Type::VOID) ? IRType::VOID : IRType::I32;
+void IRGenerator::lower_assign(const Statement* stmt) {
+    Value* value = lower_expression(stmt->expr);
+    const Slot slot = *lookup(stmt->name);
+    value = convert(value, slot.alloca->elem);
+    if (slot.shaped) {
+        value = emit_assert(value, slot.dims, "变量 " + stmt->name, stmt->loc);
+    }
+    if (value->kind == ValueKind::INST && value->hint.empty()) {
+        value->hint = stmt->name;
+    }
+    emit(Opcode::STORE, IRType::VOID, {value, slot.alloca}, stmt->loc);
+}
 
-        vector<string> param_names;
-        for (const Parameter& p : func->params) {
-            param_names.push_back(p.name + ".arg");
+void IRGenerator::lower_return(const Statement* stmt) {
+    vector<Value*> ops;
+    if (stmt->expr) {
+        Value* value = convert(lower_expression(stmt->expr), func_->ret_type);
+        if (source_->ret.shaped) {
+            value = emit_assert(value, lower_dims(source_->ret.dims), "返回值", stmt->expr->loc);
         }
-
-        add_function(m, func->name, ret_type, param_names, false);
+        ops.push_back(value);
     }
+    emit(Opcode::RET, IRType::VOID, ops, stmt->loc);
+    block_ = add_block(func_, "dead");
 }
 
-/*  算法 3: 生成一个函数
+void IRGenerator::lower_if(const Statement* stmt) {
+    Value* cond = lower_expression(stmt->cond);
+    BasicBlock* yes = add_block(func_, "then");
+    BasicBlock* no = stmt->else_stmt ? add_block(func_, "else") : nullptr;
+    BasicBlock* merge = add_block(func_, "if_end");
+    emit_fork(cond, yes, no ? no : merge, merge, stmt->loc);
 
-    输入: func 为 AST 里的函数, 签名已由 declare_functions 建好.
-    过程:
-      · 建入口块, 开最外层作用域.
-      · 每个形参 alloca 一个同名变量, 把 ARG store 进去并登记名字.
-      · 函数体的语句直接放在最外层作用域 (与形参共用), 不再额外开一层.
-      · 末尾没有终结指令时补 ret: void 补 ret void, int 补 ret i32 0.
-    输出: 无返回值, 函数体填进 IR. */
-void emit_function(CodegenContext& ctx, Func* func) {
-    Function* f = find_function(ctx.module, func->name);
-    if (f == nullptr || !f->blocks.empty()) {
-        // 同名函数重复定义, 语义分析本该拦下; 只生成第一个.
-        return;
+    block_ = yes;
+    lower_scoped(stmt->then_stmt);
+    emit_branch(merge, stmt->loc);
+    if (no != nullptr) {
+        block_ = no;
+        lower_scoped(stmt->else_stmt);
+        emit_branch(merge, stmt->loc);
     }
-
-    IRBuilder& b = ctx.b;
-    b.func = f;
-    enter_block(ctx, make_block(f, "entry"));
-    ctx.symbol_table.scopes.clear();
-    ctx.loop_stack.clear();
-    push_scope(ctx.symbol_table);
-
-    // 形参落到栈上, 之后和普通局部变量一样 load / store.
-    for (size_t i = 0; i < func->params.size(); ++i) {
-        const string& name = func->params[i].name;
-        Value* addr = b.createEntryAlloca(name);
-        b.store(f->args[i], addr);
-        declare(ctx.symbol_table, name, addr);
-    }
-
-    emit_stmts(ctx, func->body->stmts);
-
-    if (!b.terminated()) {
-        if (f->ret_type == IRType::VOID) {
-            b.ret(nullptr);
-        } else {
-            b.ret(const_i32(0));
-        }
-    }
-
-    pop_scope(ctx.symbol_table);
+    block_ = merge;
 }
 
-/* 算法 2: 整个程序. 先 declare 外部函数与全部用户函数签名, 再逐个生成函数体. */
-Module* generate_ir(Unit* unit) {
-    CodegenContext ctx;
-    ctx.module = new_module();
-    ctx.b.module = ctx.module;
+void IRGenerator::lower_while(const Statement* stmt) {
+    BasicBlock* header = add_block(func_, "loop");
+    BasicBlock* body = add_block(func_, "body");
+    BasicBlock* follow = add_block(func_, "loop_end");
+    header->loop = true;
+    header->follow = follow;
+    emit_branch(header, stmt->loc);
 
-    declare_externals(ctx.module);
-    declare_functions(ctx.module, unit);
+    block_ = header;
+    Value* cond = lower_expression(stmt->cond);
+    emit_fork(cond, body, follow, nullptr, stmt->loc);
 
-    for (Func* f : unit->funcs) {
-        emit_function(ctx, f);
-    }
-    return ctx.module;
+    block_ = body;
+    loops_.push_back({header, follow});
+    lower_scoped(stmt->body);
+    loops_.pop_back();
+    emit_branch(header, stmt->loc);
+    block_ = follow;
+}
+
+Module* generate_ir(const Unit* unit) {
+    IRGenerator generator;
+    return generator.generate(unit);
 }

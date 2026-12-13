@@ -1,0 +1,5 @@
+Tensor[A, B] f(Tensor[A, B, 4] x) {
+    int rows = size(x, 0);
+    int cols = size(x, -1) * size(x, 1);
+    return sum(reshape(x, [rows, cols / 4, 4]), 2);
+}

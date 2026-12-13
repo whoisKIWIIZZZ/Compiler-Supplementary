@@ -1,0 +1,9 @@
+layer Linear(dim I, dim O) {
+    param Tensor[I, O] w;
+    Tensor[N, O] forward(Tensor[N, I] x) { return x @ w; }
+}
+layer Net() {
+    Linear a(784, 128);
+    Linear b(64, 10);
+    Tensor[N, 10] forward(Tensor[N, 784] x) { return b(relu(a(x))); }
+}

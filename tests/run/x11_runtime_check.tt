@@ -1,0 +1,5 @@
+void show(int n) {
+    Tensor[4, 3] y = zeros([n, 3]);
+    print("ok", size(y, 0));
+}
+void main() { show(4); show(5); }

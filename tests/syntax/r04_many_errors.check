@@ -1,0 +1,10 @@
+reject
+r04_many_errors.tt:2:13: error: 缺少表达式
+        int a = ;
+                ^
+r04_many_errors.tt:4:14: error: 缺少表达式
+        b = (1 + ;
+                 ^
+r04_many_errors.tt:6:1: error: 缺少 ';'
+    }
+    ^

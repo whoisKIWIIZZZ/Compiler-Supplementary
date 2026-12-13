@@ -1,4 +1,4 @@
-/*  词法分析: 把源码切成 Token 序列. 第一部分, 负责人: 前端 (A).
+/*  词法分析: 把源码切成 Token 序列. 由 ToyC 词法分析器扩展而来.
 
     对外只需要 tokenize. 其余函数是把扫一个 Token 的过程逐层拆开,
     便于每一步单独读. Token 的种类与输出格式见 token.h; 报错统一写进 Diagnostics. */
@@ -35,7 +35,7 @@ inline void advance(string_view s, int& p, int& l, int& c);
       · 换行: p 加 1, 行号加 1, 列号归 1.
       · 行注释: 吃掉两个斜杠之后到行尾之前的所有字符, 不消费那个换行.
       · 块注释: 吃掉开头标记与结尾标记之间的全部内容, 途中的换行照常累计行号.
-        · 若扫到文件末尾还没见到结尾标记, 记一条 unterminated comment 并返回,
+        · 若扫到文件末尾还没见到结尾标记, 记一条错误并返回,
           位置取注释起点.
       · 其他字符: 返回, 它就是下一个 Token 的首字符.
     输出: 无返回值. 出口时 p, l, c 指向下一个 Token 的首字符, 或文件末尾. */
@@ -48,6 +48,13 @@ string scanid(string_view s, int& p, int& c);
 /*  扫一串十进制数字, 从 p 起吃掉 [0-9] 的最长前缀.
     p 与 c 就地前进, 返回吃到的源文本; 首字符是数字由调用方保证. */
 string scanint(string_view s, int& p, int& c);
+
+/*  在整数部分之后继续匹配浮点数的尾部
+
+    识别 (.[0-9]+)?([eE][+-]?[0-9]+)? 的最长非空前缀.
+    匹配成功时 p 与 c 前进到尾部之后并返回 true; 一个字符都匹配不上时不移动, 返回 false.
+    例如 1e 只接受 1, 剩下的 e 留给下一个 Token. */
+bool scan_fraction(string_view s, int& p, int& c);
 
 /*  把一串十进制数字转成数值.
     累加过程一旦超过 2147483648 就立即返回, 不再往下算, 防止 long long 溢出.
@@ -66,11 +73,15 @@ TokKind parseid(const string& x);
       6 =   7 ==  8 !   9 !=
      10 <  11 <= 12 >  13 >=
      14 &(不接受)  15 &&  16 |(不接受)  17 ||
-     18 (  19 )  20 {  21 }  22 ;  23 , */
-inline constexpr TokKind dfa_accepting_kinds[24] = {
-    TokKind::Error, TokKind::Plus, TokKind::Minus,  TokKind::Star,   TokKind::Slash,  TokKind::Percent, TokKind::Assign,    TokKind::Eq,
-    TokKind::Not,   TokKind::Ne,   TokKind::Lt,     TokKind::Le,     TokKind::Gt,     TokKind::Ge,      TokKind::Error,     TokKind::AndAnd,
-    TokKind::Error, TokKind::OrOr, TokKind::LParen, TokKind::RParen, TokKind::LBrace, TokKind::RBrace,  TokKind::Semicolon, TokKind::Comma,
+     18 (  19 )  20 {  21 }  22 ;  23 ,
+     24 @  25 [  26 ]  27 ? */
+inline constexpr TokKind dfa_accepting_kinds[28] = {
+    TokKind::Error,    TokKind::Plus,     TokKind::Minus,     TokKind::Star,   TokKind::Slash,
+    TokKind::Percent,  TokKind::Assign,   TokKind::Eq,        TokKind::Not,    TokKind::Ne,
+    TokKind::Lt,       TokKind::Le,       TokKind::Gt,        TokKind::Ge,     TokKind::Error,
+    TokKind::AndAnd,   TokKind::Error,    TokKind::OrOr,      TokKind::LParen, TokKind::RParen,
+    TokKind::LBrace,   TokKind::RBrace,   TokKind::Semicolon, TokKind::Comma,  TokKind::At,
+    TokKind::LBracket, TokKind::RBracket, TokKind::Question,
 };
 
 /*  DFA 的一步转移, 状态编号与接受状态见上面的 dfa_accepting_kinds.
@@ -87,14 +98,15 @@ int step_dfa_transition(int st, char ch);
       · 调 skipsth 跳过空白与注释, 把 p, l, c 推进到 Token 的首字符.
       · 若 p 已到 s 末尾, 输出 Eof 并结束.
       · 若首字符属于 [A-Za-z_], 取最长前缀 [A-Za-z0-9_]*, 再查关键字表定种类.
-      · 若首字符属于 [0-9], 取最长前缀 [0-9]*, 转成数值.
-        超过 2147483648 时报 integer out of range, 位置取 Token 起点.
+      · 若首字符属于 [0-9], 取最长前缀 [0-9]*, 再试着匹配小数与指数部分.
+        匹配上就是浮点常量, 否则是整数常量, 超过 2147483647 时报错.
+      · 若首字符是双引号, 读到同一行的下一个双引号为止, 得到字符串常量.
       · 否则跑运算符与界符的 DFA:
           · 每步调 step_dfa_transition 推进, 到达接受状态时记下当时的状态与位置.
           · 推不动时回退到最后一次接受的位置, 种类取该状态在 dfa_accepting_kinds 里的值.
-      · 若 DFA 从未到达接受状态, 报 unexpected character, 再吃掉一个字符保证前进.
+      · 若 DFA 从未到达接受状态, 报非法字符, 再吃掉一个字符保证前进.
     输出:
-      · tok: 扫出的 Token. 种类为 Eof、标识符、关键字、整数常量、运算符、界符之一;
+      · tok: 扫出的 Token. 种类为 Eof、标识符、关键字、常量、运算符、界符之一;
         非法字符时种类为 Error, 同时往 diags 写一条报错, 由调用方过滤.
       · p, l, c: 下一个 Token 的起点, 调用方写回后继续扫描. */
 ScanResult scan_next_token(string_view source, int p, int l, int c, Diagnostics& diags);

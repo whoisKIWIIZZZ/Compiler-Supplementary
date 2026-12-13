@@ -1,0 +1,17 @@
+accept
+Unit
+  Func void f @1:6
+    Param int a @1:12
+    Block @1:15
+      If @2:5
+        cond: Variable a @2:9
+        then: If @2:12
+          cond: Binary > @2:18
+            left: Variable a @2:16
+            right: Number 1 @2:20
+          then: ExprStmt @2:23
+            Call print @2:23
+              Number 1 @2:29
+          else: ExprStmt @2:38
+            Call print @2:38
+              Number 2 @2:44

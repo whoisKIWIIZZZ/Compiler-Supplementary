@@ -1,0 +1,6 @@
+void f(Tensor[B, 4] x, Tensor[5, 6] w) {
+    Tensor y = x @ w;
+    Tensor z = relu(y) @ w;
+    Tensor k = transpose(x, 0, 5);
+    print(z, k);
+}

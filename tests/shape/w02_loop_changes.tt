@@ -1,0 +1,9 @@
+void f(Tensor[N, 64] x, int n) {
+    Tensor y = x;
+    while (n > 0) {
+        y = concat(y, y, 1);
+        n = n - 1;
+    }
+    Tensor[N, 64] z = y;
+    print(sum(z));
+}

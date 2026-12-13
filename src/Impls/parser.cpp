@@ -1,6 +1,5 @@
 #include "headers/parser.h"
 
-#include <ostream>
 #include <string>
 #include <vector>
 
@@ -55,7 +54,9 @@ void Parser::sync() {
             break;
         }
 
-        const bool at_boundary = kind(TokKind::Semicolon) || kind(TokKind::RBrace) || kind(TokKind::KwIf) || kind(TokKind::KwWhile) || kind(TokKind::KwReturn);
+        const bool at_boundary = kind(TokKind::Semicolon) || kind(TokKind::RBrace) ||
+                                 kind(TokKind::KwIf) || kind(TokKind::KwWhile) ||
+                                 kind(TokKind::KwReturn) || at_type();
         if (at_boundary) {
             break;
         }
@@ -65,18 +66,22 @@ void Parser::sync() {
     match(TokKind::Semicolon);
 }
 
+bool Parser::at_type() const {
+    switch (cur().kind) {
+        case TokKind::KwInt:
+        case TokKind::KwFloat:
+        case TokKind::KwVoid:
+        case TokKind::KwTensor:
+        case TokKind::KwIndex: return true;
+        default: return false;
+    }
+}
+
 void Parser::sync_top() {
-    while (true) {
-        if (kind(TokKind::Eof)) {
-            break;
+    while (!kind(TokKind::Eof)) {
+        if (at_type() || kind(TokKind::KwLayer) || kind(TokKind::KwConst)) {
+            return;
         }
-
-        const bool starts_int_function = kind(TokKind::KwInt);
-        const bool starts_void_function = kind(TokKind::KwVoid);
-        if (starts_int_function || starts_void_function) {
-            break;
-        }
-
         consume();
     }
 }
@@ -87,14 +92,14 @@ void Parser::error(const string& message) {
 }
 
 size_t Parser::error_count() const {
-    return diags.get_all_diagnostics().size();
+    return diags.error_count();
 }
 
 void Parser::finish_statement(size_t before) {
     if (error_count() > before) {
         // 已经报过错就直接同步
         sync();
-    } else if (!expect(TokKind::Semicolon, "Lack of ';'")) {
+    } else if (!expect(TokKind::Semicolon, "缺少 ';'")) {
         sync();
     }
 }
@@ -104,81 +109,197 @@ Unit* Parser::parse_unit() {
     auto* unit = new Unit;
     while (!kind(TokKind::Eof)) {
         size_t before = pos;
-        if (kind(TokKind::KwInt) || kind(TokKind::KwVoid)) {
+        if (kind(TokKind::KwConst)) {
+            unit->consts.push_back(parse_decl());
+        } else if (kind(TokKind::KwLayer)) {
+            unit->layers.push_back(parse_layer());
+        } else if (kind(TokKind::Ident)) {
+            unit->instances.push_back(parse_instance());
+        } else if (at_type()) {
             unit->funcs.push_back(parse_function());
+        } else if (kind(TokKind::KwParam)) {
+            error("param 只能写在 layer 里");
+            parse_weight();
         } else {
-            error("Lack of function definition");
+            error("这里应当是函数、layer、const 或层实例的定义");
+            consume();
             sync_top();
         }
         if (pos == before && !kind(TokKind::Eof)) {
             consume();
         }
     }
-
-    if (unit->funcs.empty() && !diags.has_errors()) {
-        error("Lack of function definition");
-    }
-
-    unit->end_loc = cur().loc;
     return unit;
 }
 
+string Parser::parse_name(const string& what, SourceLoc& loc) {
+    loc = cur().loc;
+    if (!kind(TokKind::Ident)) {
+        error("缺少" + what);
+        return "";
+    }
+    return consume().lexeme;
+}
+
+vector<Expression*> Parser::parse_list(TokKind close) {
+    vector<Expression*> items;
+    if (kind(close)) {
+        return items;
+    }
+
+    while (true) {
+        Expression* item = nullptr;
+        if (close == TokKind::RBracket && kind(TokKind::Question)) {
+            item = create_expression_node(ExpKind::UNKNOWN, consume().loc);
+        } else {
+            item = parse_expr();
+        }
+        if (!item) {
+            break;
+        }
+        items.push_back(item);
+        if (!match(TokKind::Comma)) {
+            break;
+        }
+    }
+    return items;
+}
+
+TypeSpec Parser::parse_type() {
+    TypeSpec spec;
+    spec.loc = cur().loc;
+    switch (cur().kind) {
+        case TokKind::KwInt: spec.kind = Type::INT; break;
+        case TokKind::KwFloat: spec.kind = Type::FLOAT; break;
+        case TokKind::KwTensor: spec.kind = Type::TENSOR; break;
+        case TokKind::KwIndex: spec.kind = Type::INDEX; break;
+        case TokKind::KwVoid: spec.kind = Type::VOID; break;
+        default: error("缺少类型"); return spec;
+    }
+    consume();
+
+    const bool tensor = spec.kind == Type::TENSOR || spec.kind == Type::INDEX;
+    if (tensor && match(TokKind::LBracket)) {
+        spec.shaped = true;
+        spec.dims = parse_list(TokKind::RBracket);
+        expect(TokKind::RBracket, "缺少 ']'");
+    }
+    return spec;
+}
+
+Layer* Parser::parse_layer() {
+    consume();
+    auto* layer = new Layer;
+    layer->name = parse_name("层的名字", layer->loc);
+    expect(TokKind::LParen, "缺少 '('");
+    parse_params(layer->dims);
+    expect(TokKind::RParen, "缺少 ')'");
+    for (const Parameter& dim : layer->dims) {
+        if (dim.spec.kind != Type::DIM) {
+            diags.report_error(dim.loc, "layer 的参数只能是 dim");
+        }
+    }
+
+    if (!expect(TokKind::LBrace, "缺少 '{'")) {
+        sync_top();
+        return layer;
+    }
+    while (!kind(TokKind::RBrace) && !kind(TokKind::Eof)) {
+        size_t before = pos;
+        if (kind(TokKind::KwParam)) {
+            layer->weights.push_back(parse_weight());
+        } else if (kind(TokKind::Ident)) {
+            layer->instances.push_back(parse_instance());
+        } else if (at_type()) {
+            layer->methods.push_back(parse_function());
+        } else {
+            error("layer 里只能出现 param、层实例和 forward 函数");
+            sync();
+        }
+        if (pos == before && !kind(TokKind::Eof)) {
+            consume();
+        }
+    }
+    expect(TokKind::RBrace, "缺少 '}'");
+    return layer;
+}
+
+Weight* Parser::parse_weight() {
+    size_t before = error_count();
+    consume();
+    auto* weight = new Weight;
+    weight->spec = parse_type();
+    weight->name = parse_name("权重的名字", weight->loc);
+    if (match(TokKind::Assign)) {
+        SourceLoc loc;
+        weight->init = parse_name("初始化方式", loc);
+    }
+    finish_statement(before);
+    return weight;
+}
+
+Instance* Parser::parse_instance() {
+    size_t before = error_count();
+    auto* inst = new Instance;
+    inst->layer = parse_name("层的名字", inst->layer_loc);
+    inst->name = parse_name("实例的名字", inst->loc);
+    if (expect(TokKind::LParen, "缺少 '('")) {
+        inst->args = parse_list(TokKind::RParen);
+        expect(TokKind::RParen, "缺少 ')'");
+    }
+    finish_statement(before);
+    return inst;
+}
+
 Func* Parser::parse_function() {
-    const Token& type_tok = consume();
     auto* fn = new Func;
-    fn->return_type = (type_tok.kind == TokKind::KwVoid ? Type::VOID : Type::INT); // 返回值类型
-    fn->loc = type_tok.loc;
-
-    if (kind(TokKind::Ident)) {
-        const Token& name = consume();
-        fn->name = name.lexeme;
-        fn->loc = name.loc;
-    } else {
-        error("Lack of function name"); // 函数名。找不到就留空
-    }
-
-    expect(TokKind::LParen, "Lack of '('");
-    if (!kind(TokKind::RParen)) {
-        parse_params(fn->params); // 解析参数直到发现右括号
-    }
-    expect(TokKind::RParen, "Lack of ')'");
-    fn->body = parse_state(); // Stmt
+    fn->ret = parse_type();
+    fn->name = parse_name("函数名", fn->loc);
+    expect(TokKind::LParen, "缺少 '('");
+    parse_params(fn->params);
+    expect(TokKind::RParen, "缺少 ')'");
+    fn->body = parse_state();
     return fn;
 }
 
 void Parser::parse_params(vector<Parameter>& params) {
     while (!kind(TokKind::RParen) && !kind(TokKind::LBrace) && !kind(TokKind::Eof)) {
-        if (!kind(TokKind::KwInt)) {
-            error("Lack of 'int'");
-            while (!kind(TokKind::Comma) && !kind(TokKind::RParen) && !kind(TokKind::LBrace) && !kind(TokKind::Eof)) {
-                consume(); // 遇到逗号说明坏参数结束了
+        if (!kind(TokKind::KwDim) && !at_type()) {
+            error("缺少参数类型");
+            // 跳到下一个参数, 遇到右括号说明参数表结束了.
+            while (!kind(TokKind::Comma) && !kind(TokKind::RParen) && !kind(TokKind::LBrace) &&
+                   !kind(TokKind::Eof)) {
+                consume();
             }
-            if (!match(TokKind::Comma)) { // 遇到 )  {  EOF：整个参数列表结束了，break 退出
+            if (!match(TokKind::Comma)) {
                 break;
             }
             continue;
         }
 
-        consume();
-        if (kind(TokKind::Ident)) {
-            const Token& name = consume();
-            Parameter param;
-            param.name = name.lexeme;
-            param.loc = name.loc;
-            params.push_back(param);
+        Parameter param;
+        if (kind(TokKind::KwDim)) {
+            param.spec.kind = Type::DIM;
+            param.spec.loc = consume().loc;
         } else {
-            error("Lack of parameter name");
+            param.spec = parse_type();
         }
+        param.name = parse_name("参数名", param.loc);
+        params.push_back(param);
+
         if (!match(TokKind::Comma)) {
             break;
-        } // 没有逗号，说明参数列表结束了
+        }
+        if (kind(TokKind::RParen)) {
+            error("逗号后面缺少参数");
+        }
     }
 }
 
 Statement* Parser::parse_state() {
     bool has_open = kind(TokKind::LBrace);
     if (!has_open) {
-        error("Lack of '{'");
+        error("缺少 '{'");
     }
 
     SourceLoc block_loc = cur().loc;
@@ -205,7 +326,7 @@ Statement* Parser::parse_state() {
         block->rbrace_loc = cur().loc;
         // 左括号本来就缺失时, 只报缺少左括号这一条, 不再补报缺少右括号.
         if (has_open) {
-            error("Lack of '}'");
+            error("缺少 '}'");
         }
     }
     return block;
@@ -215,11 +336,11 @@ Statement* Parser::parse_statement() {
     if (kind(TokKind::LBrace)) {
         return parse_state();
     }
-    if (kind(TokKind::Semicolon)) { // 分号，空语句
+    if (kind(TokKind::Semicolon)) { // 分号, 空语句
         const Token& semi = consume();
         return create_statement_node(StatementKind::EMPTY, semi.loc);
     }
-    if (kind(TokKind::KwInt) || kind(TokKind::KwConst)) {
+    if (at_type() || kind(TokKind::KwConst)) {
         return parse_decl();
     }
     if (kind(TokKind::KwIf)) {
@@ -240,7 +361,7 @@ Statement* Parser::parse_statement() {
     if (kind(TokKind::KwElse)) {
         // 多余的 else: 报错后把它后面那条语句解析完再丢掉, 否则花括号会配错对.
         const Token& keyword = consume();
-        diags.report_error(keyword.loc, "unexpected 'else'");
+        diags.report_error(keyword.loc, "多余的 'else'");
         if (!kind(TokKind::Semicolon) && !kind(TokKind::RBrace) && !kind(TokKind::Eof)) {
             parse_statement();
         }
@@ -255,7 +376,7 @@ Statement* Parser::parse_statement() {
 Statement* Parser::parse_loop_jump(StatementKind kind) {
     const Token& keyword = consume();
     auto* stmt = create_statement_node(kind, keyword.loc);
-    if (!expect(TokKind::Semicolon, "Lack of ';'")) {
+    if (!expect(TokKind::Semicolon, "缺少 ';'")) {
         sync();
     }
     return stmt;
@@ -275,25 +396,16 @@ Statement* Parser::parse_return() {
 Statement* Parser::parse_decl() {
     size_t before = error_count();
     bool is_const = match(TokKind::KwConst);
-    expect(TokKind::KwInt, "Lack of 'int'");
+    TypeSpec spec = parse_type();
 
-    SourceLoc loc = cur().loc;
-    string name;
-    if (kind(TokKind::Ident)) {
-        const Token& name_tok = consume();
-        name = name_tok.lexeme;
-        loc = name_tok.loc;
-    } else {
-        error("Lack of identifier");
-    }
-
+    SourceLoc loc;
+    string name = parse_name("变量名", loc);
     auto* stmt = create_statement_node(StatementKind::DECL, loc);
     stmt->name = name;
+    stmt->spec = spec;
     stmt->is_const = is_const;
-    if (match(TokKind::Assign)) {
+    if (expect(TokKind::Assign, "变量声明必须带初值, 缺少 '='")) {
         stmt->expr = parse_expr();
-    } else if (is_const) {
-        error("Lack of '='");
     }
     finish_statement(before);
     return stmt;
@@ -313,13 +425,13 @@ Statement* Parser::parse_assign() {
 Statement* Parser::parse_if() {
     const Token& keyword = consume();
     auto* stmt = create_statement_node(StatementKind::IF, keyword.loc);
-    bool has_lparen = expect(TokKind::LParen, "Lack of '('");
+    bool has_lparen = expect(TokKind::LParen, "缺少 '('");
     if (has_lparen && kind(TokKind::RParen)) {
-        error("Lack of expression");
+        error("缺少表达式");
     } else if (!kind(TokKind::RParen) && !kind(TokKind::LBrace) && !kind(TokKind::Eof)) {
         stmt->cond = parse_expr();
     }
-    expect(TokKind::RParen, "Lack of ')'");
+    expect(TokKind::RParen, "缺少 ')'");
     stmt->then_stmt = parse_statement();
     if (match(TokKind::KwElse)) {
         stmt->else_stmt = parse_statement();
@@ -330,16 +442,16 @@ Statement* Parser::parse_if() {
 Statement* Parser::parse_while() {
     const Token& keyword = consume();
     auto* stmt = create_statement_node(StatementKind::WHILE, keyword.loc);
-    bool has_lparen = expect(TokKind::LParen, "Lack of '('");
+    bool has_lparen = expect(TokKind::LParen, "缺少 '('");
     if (has_lparen && kind(TokKind::RParen)) {
-        error("Lack of expression");
+        error("缺少表达式");
     } else if (!kind(TokKind::RParen) && !kind(TokKind::LBrace) && !kind(TokKind::Eof)) {
         stmt->cond = parse_expr();
     }
 
     // 左括号丢了, 右括号的位置无从判断; 不补报, 直接进入恢复流程.
     if (has_lparen) {
-        expect(TokKind::RParen, "Lack of ')'");
+        expect(TokKind::RParen, "缺少 ')'");
     }
 
     if (!has_lparen) {
@@ -437,7 +549,8 @@ bool Parser::is_mul_op() const {
     const bool is_star = kind(TokKind::Star);
     const bool is_slash = kind(TokKind::Slash);
     const bool is_percent = kind(TokKind::Percent);
-    return is_star || is_slash || is_percent;
+    const bool is_at = kind(TokKind::At);
+    return is_star || is_slash || is_percent || is_at;
 }
 
 Expression* Parser::parse_mul() {
@@ -450,6 +563,9 @@ Expression* Parser::parse_mul() {
         }
         if (tok.kind == TokKind::Percent) {
             binary_op = BinaryOp::MOD;
+        }
+        if (tok.kind == TokKind::At) {
+            binary_op = BinaryOp::MATMUL;
         }
         Expression* rhs = parse_unary();
         if (!rhs) {
@@ -482,49 +598,58 @@ Expression* Parser::parse_unary() {
 }
 
 Expression* Parser::parse_prim() {
-    if (kind(TokKind::IntConst)) { // 整数常量
+    if (kind(TokKind::IntConst)) {
         const Token& tok = consume();
         auto* expr = create_expression_node(ExpKind::NUMBER, tok.loc);
         expr->value = tok.value;
         return expr;
     }
 
-    if (kind(TokKind::Ident)) { // 标志符
+    if (kind(TokKind::FloatConst)) {
+        const Token& tok = consume();
+        auto* expr = create_expression_node(ExpKind::REAL, tok.loc);
+        expr->real = tok.real;
+        expr->name = tok.lexeme;
+        return expr;
+    }
+
+    if (kind(TokKind::StringConst)) {
+        const Token& tok = consume();
+        auto* expr = create_expression_node(ExpKind::TEXT, tok.loc);
+        expr->name = tok.lexeme;
+        return expr;
+    }
+
+    if (kind(TokKind::Ident)) {
         const Token& name = consume();
-        if (match(TokKind::LParen)) { // 如果有(就是函数调用
+        // 左公因子 ID: 后面跟左括号是调用, 否则是变量.
+        if (match(TokKind::LParen)) {
             auto* expr = create_expression_node(ExpKind::CALL, name.loc);
             expr->name = name.lexeme;
-            if (!kind(TokKind::RParen)) {
-                while (true) {
-                    Expression* arg = parse_expr();
-                    if (arg) {
-                        expr->args.push_back(arg);
-                    }
-                    if (!match(TokKind::Comma)) {
-                        break;
-                    }
-                    if (kind(TokKind::RParen) || kind(TokKind::Eof)) {
-                        error("Lack of expression");
-                        break;
-                    }
-                }
-            }
-            expect(TokKind::RParen, "Lack of ')'");
+            expr->args = parse_list(TokKind::RParen);
+            expect(TokKind::RParen, "缺少 ')'");
             return expr;
         }
 
-        auto* expr = create_expression_node(ExpKind::VARIABLE, name.loc); // 否则是变量
+        auto* expr = create_expression_node(ExpKind::VARIABLE, name.loc);
         expr->name = name.lexeme;
         return expr;
     }
 
-    if (match(TokKind::LParen)) { // 如果是(那就是一个新的expr
-        Expression* expr = parse_expr();
-        expect(TokKind::RParen, "Lack of ')'");
+    if (kind(TokKind::LBracket)) {
+        auto* expr = create_expression_node(ExpKind::SHAPE, consume().loc);
+        expr->args = parse_list(TokKind::RBracket);
+        expect(TokKind::RBracket, "缺少 ']'");
         return expr;
     }
 
-    error("Lack of expression");
+    if (match(TokKind::LParen)) {
+        Expression* expr = parse_expr();
+        expect(TokKind::RParen, "缺少 ')'");
+        return expr;
+    }
+
+    error("缺少表达式");
     return nullptr;
 }
 
@@ -536,180 +661,7 @@ Expression* Parser::build_binary(BinaryOp op, SourceLoc loc, Expression* lhs, Ex
     return expr;
 }
 
-const char* unary_op_name(UnaryOp op) {
-    switch (op) {
-        case UnaryOp::PLUS: return "+";
-        case UnaryOp::MINUS: return "-";
-        case UnaryOp::NOT: return "!";
-    }
-    return "?";
-}
-
-const char* binary_op_name(BinaryOp op) {
-    switch (op) {
-        case BinaryOp::ADD: return "+";
-        case BinaryOp::SUB: return "-";
-        case BinaryOp::MUL: return "*";
-        case BinaryOp::DIV: return "/";
-        case BinaryOp::MOD: return "%";
-        case BinaryOp::LT: return "<";
-        case BinaryOp::GT: return ">";
-        case BinaryOp::LE: return "<=";
-        case BinaryOp::GE: return ">=";
-        case BinaryOp::EQ: return "==";
-        case BinaryOp::NE: return "!=";
-        case BinaryOp::AND: return "&&";
-        case BinaryOp::OR: return "||";
-    }
-    return "?";
-}
-
-/*=====================可视化函数====================*/
-void print_dump_line(ostream& out, int depth, const string& prefix, const string& content) {
-    out << string(depth, ' ') << prefix << content << '\n';
-}
-
-string format_dump_location(SourceLoc loc) {
-    return "@" + to_string(loc.line) + ":" + to_string(loc.column);
-}
-
-const char* type_name(Type type) {
-    switch (type) {
-        case Type::INT: return "int";
-        case Type::VOID: return "void";
-    }
-    return "?";
-}
-
-void dump_expression_tree(const Expression* expr, ostream& out, int depth, const string& prefix) {
-    if (!expr) {
-        print_dump_line(out, depth, prefix, "<null>");
-        return;
-    }
-
-    string content;
-    switch (expr->kind) {
-        case ExpKind::NUMBER: content = "Number " + to_string(expr->value); break;
-        case ExpKind::VARIABLE: content = "Variable " + expr->name; break;
-        case ExpKind::UNARY: content = string("Unary ") + unary_op_name(expr->unary_op); break;
-        case ExpKind::BINARY: content = string("Binary ") + binary_op_name(expr->binary_op); break;
-        case ExpKind::CALL: content = "Call " + expr->name; break;
-    }
-    content += ' ' + format_dump_location(expr->loc);
-    print_dump_line(out, depth, prefix, content);
-
-    // 各种类只递归自己有的子节点, 顺序与源码阅读顺序一致.
-    switch (expr->kind) {
-        case ExpKind::UNARY: dump_expression_tree(expr->lhs, out, depth + 2, ""); break;
-        case ExpKind::BINARY:
-            dump_expression_tree(expr->lhs, out, depth + 2, "left: ");
-            dump_expression_tree(expr->rhs, out, depth + 2, "right: ");
-            break;
-        case ExpKind::CALL:
-            for (size_t i = 0; i < expr->args.size(); ++i) {
-                dump_expression_tree(expr->args[i], out, depth + 2, "arg" + to_string(i) + ": ");
-            }
-            break;
-        case ExpKind::NUMBER:
-        case ExpKind::VARIABLE: break;
-    }
-}
-
-void dump_statement_tree(const Statement* stmt, ostream& out, int depth, const string& prefix) {
-    if (!stmt) {
-        print_dump_line(out, depth, prefix, "<null>");
-        return;
-    }
-
-    string content;
-    switch (stmt->kind) {
-        case StatementKind::BLOCK: content = "Block"; break;
-        case StatementKind::EMPTY: content = "Empty"; break;
-        case StatementKind::EXPR: content = "ExprStmt"; break;
-        case StatementKind::ASSIGN: content = "Assign " + stmt->name; break;
-        case StatementKind::DECL:
-            content = stmt->is_const ? "Decl const int " : "Decl int ";
-            content += stmt->name;
-            break;
-        case StatementKind::IF: content = "If"; break;
-        case StatementKind::WHILE: content = "While"; break;
-        case StatementKind::BREAK: content = "Break"; break;
-        case StatementKind::CONTINUE: content = "Continue"; break;
-        case StatementKind::RETURN: content = "Return"; break;
-    }
-    content += ' ' + format_dump_location(stmt->loc);
-    // Block 额外给出 '}' 的位置, "int 函数缺少返回" 按它报错.
-    if (stmt->kind == StatementKind::BLOCK) {
-        content += " end=" + to_string(stmt->rbrace_loc.line) + ':' + to_string(stmt->rbrace_loc.column);
-    }
-    print_dump_line(out, depth, prefix, content);
-
-    switch (stmt->kind) {
-        case StatementKind::BLOCK:
-            for (const Statement* child : stmt->stmts) {
-                dump_statement_tree(child, out, depth + 2, "");
-            }
-            break;
-        case StatementKind::EXPR:
-        case StatementKind::ASSIGN:
-        case StatementKind::DECL:
-        case StatementKind::RETURN:
-            // DECL 与 RETURN 的表达式可以为空, 为空时该节点自然没有子行.
-            if (stmt->expr) {
-                dump_expression_tree(stmt->expr, out, depth + 2, "");
-            }
-            break;
-        case StatementKind::IF:
-            dump_expression_tree(stmt->cond, out, depth + 2, "cond: ");
-            dump_statement_tree(stmt->then_stmt, out, depth + 2, "then: ");
-            // 没有 else 时补一行占位, 与漏打 else 的情况明确区分.
-            if (stmt->else_stmt) {
-                dump_statement_tree(stmt->else_stmt, out, depth + 2, "else: ");
-            } else {
-                print_dump_line(out, depth + 2, "else: ", "<empty>");
-            }
-            break;
-        case StatementKind::WHILE:
-            dump_expression_tree(stmt->cond, out, depth + 2, "cond: ");
-            dump_statement_tree(stmt->body, out, depth + 2, "body: ");
-            break;
-        case StatementKind::EMPTY:
-        case StatementKind::BREAK:
-        case StatementKind::CONTINUE: break;
-    }
-}
-
 Unit* parse_token_sequence(const vector<Token>& tokens, Diagnostics& diags) {
     Parser parser(tokens, diags);
     return parser.parse_unit();
-}
-
-/*  把整棵 AST 缩进打印出来. Unit 行给出文件末尾位置, Func 行给出返回类型,
-    Param 给出形参名与位置, 其余节点由 dump_statement_tree 递归打印. */
-void dump_syntax_tree(Unit* unit, ostream& out) {
-    if (!unit) {
-        out << "<null>\n";
-        return;
-    }
-
-    // 文件末尾位置单独成行, "缺少 main" 按它报错.
-    out << "Unit end=" << unit->end_loc.line << ':' << unit->end_loc.column << '\n';
-
-    for (const Func* fn : unit->funcs) {
-        // 函数行先写返回类型再写名字, 与源码的阅读顺序一致.
-        string function_line = string("Func ") + type_name(fn->return_type);
-        function_line += ' ';
-        function_line += fn->name;
-        function_line += ' ' + format_dump_location(fn->loc);
-        print_dump_line(out, 0, "", function_line);
-
-        for (const Parameter& param : fn->params) {
-            string parameter_line = string("Param int ") + param.name;
-            parameter_line += ' ' + format_dump_location(param.loc);
-            print_dump_line(out, 2, "", parameter_line);
-        }
-
-        // 函数体一定是 Block, 形参与它共用最外层作用域.
-        dump_statement_tree(fn->body, out, 2, "");
-    }
 }

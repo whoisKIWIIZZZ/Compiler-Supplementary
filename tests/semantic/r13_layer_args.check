@@ -1,0 +1,4 @@
+reject
+r13_layer_args.tt:5:3: error: 层 A 需要 1 个维度参数, 实际给了 2 个
+    A a(3, 4);
+      ^

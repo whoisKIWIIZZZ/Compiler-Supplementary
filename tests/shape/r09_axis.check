@@ -1,0 +1,4 @@
+reject
+r09_axis.tt:2:12: error: sum 的轴 2 超出范围, 形状是 [B, 4]
+        return sum(x, 2);
+               ^

@@ -1,0 +1,5 @@
+void f(int n) {
+    Tensor x = zeros([n, 3]);
+    Tensor[4, 3] y = x;
+    print(y);
+}

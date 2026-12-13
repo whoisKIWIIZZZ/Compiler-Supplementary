@@ -1,0 +1,4 @@
+reject
+r12_labels.tt:2:12: error: cross_entropy 的样本数不同: 得分 [B, 10], 标签 [N], 需要 B == N, 反例: B=3, N=2
+        return cross_entropy(scores, labels);
+               ^

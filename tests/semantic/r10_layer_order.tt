@@ -1,0 +1,7 @@
+layer A() {
+    B inner();
+    Tensor[N] forward(Tensor[N] x) { return inner(x); }
+}
+layer B() {
+    Tensor[N] forward(Tensor[N] x) { return x; }
+}

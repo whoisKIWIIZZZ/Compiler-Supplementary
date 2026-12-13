@@ -1,0 +1,3 @@
+Tensor[N] f(Tensor[N] a, Tensor[M] b) {
+    return a + b;
+}

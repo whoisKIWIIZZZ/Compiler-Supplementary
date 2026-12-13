@@ -1,0 +1,4 @@
+reject
+r01_matmul.tt:2:22: error: 矩阵乘 @ 的内维不相等: 左 [B, T, D], 右 [B, T, D], 需要 D == T, 反例: D=3, T=2
+        return softmax(q @ k, 2);
+                         ^

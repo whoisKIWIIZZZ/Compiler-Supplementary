@@ -1,0 +1,8 @@
+Tensor[B, D] f(Tensor[B, D] x, Tensor[D, D] w, int n) {
+    int i = 0;
+    while (i < n) {
+        x = relu(x @ w);
+        i = i + 1;
+    }
+    return x;
+}

@@ -1,0 +1,13 @@
+reject
+r06_type_mismatch.tt:2:13: error: 变量 a 的初值需要 int, 实际是 float
+        int a = 1.5;
+                ^
+r06_type_mismatch.tt:3:18: error: Index 不能参与算术运算
+        Tensor b = x + y;
+                     ^
+r06_type_mismatch.tt:4:9: error: 条件必须是 int, 实际是 Tensor
+        if (x) { print(a); }
+            ^
+r06_type_mismatch.tt:5:13: error: 变量 c 的初值需要 int, 实际是 Tensor
+        int c = x;
+                ^

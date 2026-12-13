@@ -1,0 +1,3 @@
+Tensor[B, 3 f(Tensor[B, 3] x) {
+    return x;
+}

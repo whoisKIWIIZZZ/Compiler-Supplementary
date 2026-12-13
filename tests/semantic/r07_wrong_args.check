@@ -1,0 +1,10 @@
+reject
+r07_wrong_args.tt:3:11: error: f 需要 2 个实参, 实际给了 1 个
+        print(f(1));
+              ^
+r07_wrong_args.tt:4:11: error: 内建函数 relu 没有接受 (int, int) 的形式
+        print(relu(1, 2));
+              ^
+r07_wrong_args.tt:5:16: error: 实参 b 需要 int, 实际是 float
+        print(f(1, 2.0));
+                   ^

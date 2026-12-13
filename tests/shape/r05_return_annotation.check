@@ -1,0 +1,4 @@
+reject
+r05_return_annotation.tt:2:12: error: 返回值的形状与标注不符: 实际 [D, B], 标注 [B, D], 需要 D == B, 反例: B=3, D=2
+        return transpose(x, 0, 1);
+               ^

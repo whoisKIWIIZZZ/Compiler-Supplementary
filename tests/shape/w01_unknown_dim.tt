@@ -1,0 +1,3 @@
+Tensor[B, 4] f(Tensor[B, ?] x, Tensor[8, 4] w) {
+    return x @ w;
+}

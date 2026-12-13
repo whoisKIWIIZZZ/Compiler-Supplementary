@@ -1,0 +1,4 @@
+reject
+r14_redefine_builtin.tt:1:5: error: 不能重新定义内建函数 relu
+    int relu(int x) { return x; }
+        ^

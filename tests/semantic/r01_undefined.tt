@@ -1,0 +1,5 @@
+void main() {
+    int a = b + 1;
+    c = 2;
+    foo(a);
+}

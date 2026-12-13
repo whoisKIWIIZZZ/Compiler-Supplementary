@@ -1,0 +1,7 @@
+reject
+r16_two_errors.tt:2:18: error: 矩阵乘 @ 的内维不相等: 左 [B, 4], 右 [5, 6], 需要 4 == 5
+        Tensor y = x @ w;
+                     ^
+r16_two_errors.tt:4:16: error: transpose 的轴 5 超出范围, 形状是 [B, 4]
+        Tensor k = transpose(x, 0, 5);
+                   ^

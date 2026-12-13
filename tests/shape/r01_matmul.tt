@@ -1,0 +1,3 @@
+Tensor[B, T, T] score(Tensor[B, T, D] q, Tensor[B, T, D] k) {
+    return softmax(q @ k, 2);
+}

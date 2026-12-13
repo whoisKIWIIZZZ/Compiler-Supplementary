@@ -1,0 +1,3 @@
+Tensor[B] f(Tensor[B, 4] x) {
+    return sum(x, 2);
+}

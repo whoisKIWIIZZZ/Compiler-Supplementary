@@ -1,0 +1,4 @@
+reject
+r04_reshape_total.tt:2:12: error: reshape 前后元素总数不同: [B, 3, 32] -> [B, 100], 需要 96*B == 100*B, 反例: B=2
+        return reshape(x, [B, 100]);
+               ^

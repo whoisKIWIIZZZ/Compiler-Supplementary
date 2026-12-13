@@ -1,0 +1,4 @@
+reject
+r14_loss_not_scalar.tt:6:15: error: sgd 的第一个实参必须是 0 维, 实际形状是 [3]
+    void main() { sgd(a(ones([3])), 0.1); }
+                  ^

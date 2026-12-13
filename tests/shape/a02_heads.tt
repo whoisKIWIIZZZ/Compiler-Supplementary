@@ -1,0 +1,4 @@
+Tensor[B, T, H * D] f(dim H, dim D, Tensor[B, T, H * D] x) {
+    Tensor[B, H, T, D] y = transpose(reshape(x, [B, T, H, D]), 1, 2);
+    return reshape(transpose(y, 1, 2), [B, T, -1]);
+}

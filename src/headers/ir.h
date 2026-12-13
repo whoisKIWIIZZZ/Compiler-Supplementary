@@ -1,149 +1,210 @@
-// 接口 ③: IR 数据结构. IR 生成 / 优化 / 后端三方共用.
-//
-// 我们的 IR 就是 LLVM IR 的一个子集 (见网页第三部分), 数据结构自己写, 不依赖 LLVM 库.
-// print_module 打印出来的文本是合法的 .ll, 可以拿 clang / opt / lli 检查.
-//
-// 结构和 LLVM 一样:  Module -> Function -> BasicBlock -> 指令
-//
-// 设计约定 (和 ast.h 一样, 不用继承、虚函数和模板):
-//   * LLVM 里的 Instruction / Argument / ConstantInt 在这里都是一个 Value, 用 kind 区分.
-//     指令的各个字段只用到一部分, 见 Opcode 的注释.
-//   * 所有对象都用 new 创建、用裸指针连接, 编译期间不释放.
-//   * 每个 Value 记录"谁用了我" (users), 改操作数一律用 set_operand / add_operand,
-//     不要直接改 ops, 否则 users 会对不上 (mem2reg、DCE 都靠 users).
-//   * 第三部分只生成 alloca / load / store 形式; phi 由第五部分的 mem2reg、内联、
-//     尾递归转循环、派生归纳变量与循环版本化产生.
-//
-// 必须保持的规则 (verify_module 会检查):
-//   1. 每个基本块非空, 最后一条是终结指令 (br / ret), 中间不能有终结指令;
-//   2. phi 只能出现在基本块开头;
-//   3. 所有 alloca 都在入口块开头 (由 IRBuilder::createEntryAlloca 保证);
-//   4. 同一个函数里所有名字 (值和基本块共用) 不重复, 由 unique_name 保证.
+/*  接口 ③: IR 数据结构. 由 ToyC 的 LLVM 风格 IR 改造而来.
+
+    结构是 Module -> Function -> BasicBlock -> 指令, 指令是 SSA 形式.
+    与 ToyC 的 IR 相比有三处不同:
+      · 值的类型增加了浮点数、张量、下标张量, 张量带静态形状.
+      · 矩阵乘、内建算子、层调用各有自己的操作码.
+      · 条件跳转记录它的汇合块 merge, 循环头记录出口块 follow, 做法取自 SPIR-V.
+        有了这两个标记, 优化后的 CFG 仍能直接还原成 Python 的 if 与 while.
+
+    必须保持的规则 (verify_module 会检查):
+      1. 每个基本块非空, 最后一条是终结指令, 中间不能有终结指令;
+      2. phi 只能出现在基本块开头, 入边与前驱一一对应;
+      3. 所有 alloca 都在入口块开头;
+      4. 改操作数一律用 set_operand / add_operand, 保证 users 正确. */
 #pragma once
 
 #include <map>
 #include <ostream>
 #include <string>
 #include <vector>
+
+#include "builtins.h"
+#include "diagnostics.h"
+#include "poly.h"
 using namespace std;
 
 struct BasicBlock;
 struct Function;
+struct LayerInfo;
+struct InstanceInfo;
 
-enum class IRType {
-    VOID,
-    I1,     // icmp 的结果, 只用于 br 的条件和 zext
-    I32,    // ToyC 的 int
-    I64,    // 强度削减临时使用的 64 位中间值, 只由 sext / trunc 与 i32 互通
-    PTR,    // alloca 的结果 (指向一个 i32)
-};
+enum class IRType { VOID, INT, FLOAT, TENSOR, INDEX, TEXT, PTR };
 
 enum class ValueKind {
-    CONST,  // 整数常量, 用到: type, const_val
-    ARG,    // 函数形参, 用到: type, name, parent_func
-    INST,   // 指令,     用到: 下面 Opcode 注释里写的字段
+    CONST,    // 整数 / 浮点 / 字符串常量
+    UNKNOWN,  // 类型标注里的 ?, 只作 ASSERT 的操作数
+    UNDEF,    // 变量在这条路径上还没有定义, 只作 phi 的操作数
+    ARG,      // 函数形参
+    INST,     // 指令
 };
 
-// 每种指令用到的字段. "%r" 表示指令自己 (有结果的指令才有名字).
+// clang-format off
 enum class Opcode {
-    ADD, SUB, MUL, SDIV, SREM,  // %r = add i32 ops[0], ops[1]               type = I32 / I64
-    AND, OR, XOR,               // %r = and i32 ops[0], ops[1]               type = I32 / I64
-    SHL, LSHR, ASHR,            // %r = shl i32 ops[0], ops[1]               type = I32 / I64
-    ICMP,                       // %r = icmp pred i32 ops[0], ops[1]         type = I1
-    ZEXT,                       // %r = zext i1 ops[0] to i32                type = I32
-    SEXT,                       // %r = sext i32 ops[0] to i64               type = I64
-    TRUNC,                      // %r = trunc i64 ops[0] to i32              type = I32
-    ALLOCA,                     // %r = alloca i32                           type = PTR
-    LOAD,                       // %r = load i32, ptr ops[0]                 type = I32
-    STORE,                      // store i32 ops[0], ptr ops[1]              type = VOID
-    BR,                         // br label blocks[0]                        type = VOID
-    CONDBR,                     // br i1 ops[0], label blocks[0], blocks[1]   (真, 假)
-    RET,                        // ret void  /  ret i32 ops[0]               type = VOID
-    CALL,                       // [%r =] call 返回类型 @callee(i32 ops[0], ...)  type = callee 返回类型
-    PHI,                        // %r = phi i32 [ops[0], blocks[0]], [ops[1], blocks[1]], ...
+    ADD, SUB, MUL, DIV, MOD,  // 标量运算或带广播的逐元素运算, 由 type 区分
+    CMP,                      // %r = cmp pred ops[0], ops[1]            结果为 INT 的 0 / 1
+    NOT,                      // %r = not ops[0]
+    TOFLOAT,                  // %r = tofloat ops[0]                     INT -> FLOAT
+    MATMUL,                   // %r = matmul ops[0], ops[1]
+    BUILTIN,                  // [%r =] 内建名 ops...                    见 builtin 字段
+    CALL,                     // [%r =] call callee(ops...)              调用层时 instance 非空
+    WEIGHT,                   // %r = weight 名字                        读取当前层的权重
+    DIM,                      // %r = dim 名字                           读取隐式维度变量或层的维度
+    ASSERT,                   // %r = assert ops[0] : [ops[1], ...]      形状标注; 证明后会被删掉
+    ALLOCA, LOAD, STORE,      // 只在 mem2reg 之前出现
+    BR, CONDBR, RET,          // 终结指令
+    PHI,                      // %r = phi [ops[i], blocks[i]]...
 };
 
-enum class ICmpPred { EQ, NE, SLT, SGT, SLE, SGE };
+// clang-format on
+
+enum class CmpPred { EQ, NE, LT, GT, LE, GE };
+
+/*  张量形状的抽象值
+
+    构成一个格: 未到达 < 具体形状 (每一维再按 多项式 < ? 排序) < 秩未知.
+    quiet 表示它来自一处已经报过的错误, 后续不再为它报警. */
+struct Shape {
+    bool known = false;  // 秩是否已知
+    bool quiet = false;
+    vector<Poly> dims;
+
+    bool operator==(const Shape& other) const;
+};
+
+/* 写成 [B, 128]; 秩未知写成 [...]. */
+string format_shape(const Shape& shape);
 
 struct Value {
     ValueKind kind = ValueKind::INST;
-    IRType type = IRType::I32;
-    string name;                  // 不带 %. CONST 没有名字; 没有结果的指令 (store/br/ret/void call) 也没有
+    IRType type = IRType::INT;
+    IRType elem = IRType::INT;        // ALLOCA: 变量本身的类型
+    string name;                      // 不带 %; 没有结果的指令为空
+    string hint;                      // 对应的源码变量名, 自动编号的中间值为空
+    SourceLoc loc;
+    vector<Value*> users;             // 用到我的指令, 一次使用记一次
 
-    vector<Value*> users;         // 用到我的指令, 一次使用记一次 (同一条指令用两次就出现两次)
-
-    // CONST: i32 常量保持在 int 范围; i64 常量用于乘魔数等中间值.
-    long long const_val = 0;
-
-    // ARG
-    Function* parent_func = nullptr;
+    // CONST
+    long long number = 0;
+    double real = 0;
+    string text;                      // 浮点与字符串常量的原文; WEIGHT 与 DIM 的名字
 
     // INST
     Opcode op = Opcode::ADD;
-    ICmpPred pred = ICmpPred::EQ;      // ICMP
-    vector<Value*> ops;                // 操作数, 含义见 Opcode
-    vector<BasicBlock*> blocks;        // BR / CONDBR: 跳转目标;  PHI: 每个 ops[i] 来自 blocks[i]
-    Function* callee = nullptr;        // CALL
-    BasicBlock* parent = nullptr;      // 所在基本块
+    CmpPred pred = CmpPred::EQ;
+    const Builtin* builtin = nullptr;
+    Function* callee = nullptr;
+    InstanceInfo* instance = nullptr;
+    string purpose;                   // ASSERT: 报错时说明这是哪里的标注
+    vector<Value*> ops;
+    vector<BasicBlock*> blocks;       // BR / CONDBR: 跳转目标; PHI: 各操作数的来源块
+    BasicBlock* merge = nullptr;      // CONDBR: 两个分支的汇合块, 不存在时为空
+    BasicBlock* parent = nullptr;
+
+    // 形状分析的结果. reached 为假表示格的底, 即还没有值流到这里.
+    bool reached = false;
+    Poly poly;                        // INT: 符号值, 未知时为 ?
+    Shape shape;                      // TENSOR / INDEX
+    bool proved = false;              // ASSERT: 已静态证明
 };
 
 struct BasicBlock {
-    string name;                  // 标签名, 不带 %
-    vector<Value*> insts;         // 按顺序; 最后一条是终结指令
+    string name;
+    vector<Value*> insts;
     Function* parent = nullptr;
+    BasicBlock* follow = nullptr;     // 循环头: 循环结束后去的块. 非循环头为空
+    bool loop = false;                // 是否是循环头
+};
+
+/* 函数形参或返回值的形状标注, 维度是关于本函数维度变量的多项式. */
+struct Signature {
+    bool shaped = false;
+    vector<Poly> dims;
 };
 
 struct Function {
-    string name;                  // 不带 @
-    IRType ret_type = IRType::I32;    // I32 或 VOID
-    vector<Value*> args;          // kind == ARG, 类型都是 I32
-    vector<BasicBlock*> blocks;   // blocks[0] 是入口块
-    bool is_declare = false;      // getint / putint 这种外部函数: 只有 declare, 没有 blocks
+    string name;
+    SourceLoc loc;
+    IRType ret_type = IRType::VOID;
+    Signature ret_shape;
+    vector<Value*> args;
+    vector<Signature> arg_shapes;     // 与 args 等长
+    vector<bool> dim_args;            // 该形参是否是 dim
+    vector<string> implicit_dims;     // 由实参形状反推的维度变量
+    vector<BasicBlock*> blocks;       // blocks[0] 是入口块
+    LayerInfo* layer = nullptr;       // forward 所属的层, 普通函数为空
+    bool entry_check = false;         // 有调用点无法静态证明, 需要在入口做运行时检查
 
-    map<string, int> used_names;  // unique_name 用的, 别直接改
-    int tmp_count = 0;
+    map<string, int> used_names;      // unique_name 用的, 不要直接改
+    int name_count = 0;
+};
+
+struct WeightInfo {
+    string name;
+    string init;
+    SourceLoc loc;
+    vector<Poly> dims;
+};
+
+struct InstanceInfo {
+    string name;
+    LayerInfo* layer = nullptr;
+    vector<Poly> args;
+    SourceLoc loc;
+};
+
+struct LayerInfo {
+    string name;
+    vector<string> dims;
+    vector<WeightInfo> weights;
+    vector<InstanceInfo*> instances;
+    Function* forward = nullptr;
 };
 
 struct Module {
-    string target_triple = "riscv64-unknown-elf";
-    vector<Function*> funcs;      // 先放 declare 的外部函数, 再按源码顺序放定义
+    vector<LayerInfo*> layers;
+    vector<InstanceInfo*> instances;  // 顶层实例
+    vector<Function*> funcs;          // 含各层的 forward, 按源码顺序
 };
 
 // ---------------------------------------------------------------- 创建
 
-// 建一个空模块. irgen 的 generate_ir 开头调用.
-Module* new_module();
-// 在 m 里加一个函数. param_names 是形参名 (会成为 ARG 的名字); is_declare 为 true 表示外部函数.
-Function* add_function(Module* m, string name, IRType ret_type, vector<string> param_names, bool is_declare);
-Function* find_function(Module* m, string name);   // 找不到返回 nullptr
+BasicBlock* add_block(Function* f, const string& name);
 
-// 在 f 末尾加一个基本块, name 是名字提示 (如 "while_cond"), 实际名字由 unique_name 决定.
-BasicBlock* add_block(Function* f, string name);
+Value* make_number(long long value);
+Value* make_real(double value, const string& text);
 
-Value* const_i32(int v);          // 每次都新建一个常量, 不做唯一化
-Value* const_i64(long long v);
+/* 新建一条还没有挂到块上的指令, 有结果的指令自动分配名字. */
+Value* make_inst(Opcode op, IRType type, Function* f, const string& hint);
 
-// 函数内取一个没用过的名字: hint 为空时得到 t0, t1, ...; 否则 hint, hint.1, hint.2, ...
-string unique_name(Function* f, string hint);
+/* 函数内取一个没用过的名字: hint 为空时得到 t0, t1, ...; 否则 hint, hint_1, ... */
+string unique_name(Function* f, const string& hint);
+
+/* 给所有值重新起名: 有 hint 的用变量名, 其余从 t0 开始连续编号. 只影响可读性. */
+void renumber_values(Function* f);
 
 // ---------------------------------------------------------------- 修改 (自动维护 users)
 
 void add_operand(Value* inst, Value* v);
-void remove_user(Value* v, Value* inst);   // 从 v 的 users 里去掉一次 inst
+void remove_user(Value* v, Value* inst);
 void set_operand(Value* inst, int i, Value* v);
-// 把所有用到 from 的地方换成 to (mem2reg 用 load 的结果换成存进去的值, 就靠它)
+/* 把所有用到 from 的地方换成 to. from 对应源码变量而 to 没有名字时, 变量名转给 to. */
 void replace_uses(Value* from, Value* to);
-// 把指令从所在基本块删掉, 并从它操作数的 users 里去掉自己. 调用前应保证没人再用它.
+/* 把指令从所在基本块删掉. 调用前应保证没人再用它. */
 void erase_inst(Value* inst);
 
-bool is_terminator(Value* inst);  // BR / CONDBR / RET
-Value* terminator(BasicBlock* bb);              // 最后一条是终结指令就返回它, 否则 nullptr
-vector<BasicBlock*> successors(BasicBlock* bb); // 由终结指令决定
-vector<BasicBlock*> predecessors(BasicBlock* bb); // 扫描整个函数得到, 有重复跳转时只算一次
+bool is_terminator(const Value* inst);
+Value* terminator(const BasicBlock* bb);
+vector<BasicBlock*> successors(const BasicBlock* bb);
+vector<BasicBlock*> predecessors(const BasicBlock* bb);
+
+/* 结果只依赖操作数, 没有副作用. */
+bool is_pure(const Value* x);
+bool has_result(const Value* x);
 
 // ---------------------------------------------------------------- 输出与检查
 
-// -ir 的输出: 整个模块的 LLVM IR 文本.
-void print_module(Module* m, ostream& out);
-// 检查上面 4 条规则, 不满足就往 err 写原因并返回 false. 每个 pass 之后都可以调一次.
-bool verify_module(Module* m, ostream& err);
+string format_value(const Value* v);
+void print_module(const Module* m, ostream& out);
+/* 检查文件头的规则, 不满足就往 err 写原因并返回 false. 每个 pass 之后都可以调一次. */
+bool verify_module(const Module* m, ostream& err);

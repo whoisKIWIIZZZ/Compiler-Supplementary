@@ -1,0 +1,6 @@
+void f(Tensor[3] x, Index[3] y) {
+    int a = 1.5;
+    Tensor b = x + y;
+    if (x) { print(a); }
+    int c = x;
+}

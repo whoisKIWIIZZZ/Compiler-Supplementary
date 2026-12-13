@@ -1,0 +1,7 @@
+reject
+r03_const_assign.tt:4:5: error: 不能给 k 赋值, 它不是变量
+        k = 2;
+        ^
+r03_const_assign.tt:5:5: error: 不能给 N 赋值, 它不是变量
+        N = 4;
+        ^

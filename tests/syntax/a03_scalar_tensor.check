@@ -1,0 +1,9 @@
+accept
+Unit
+  Func Tensor[] f @1:10
+    Param Tensor[] x @1:21
+    Block @1:24
+      Return @2:5
+        Binary + @2:14
+          left: Variable x @2:12
+          right: Number 1 @2:16

@@ -1,0 +1,10 @@
+Tensor[B, 4] f(Tensor[B, 4] x, int flag) {
+    Tensor y = x;
+    if (flag) {
+        y = reshape(x, [B, 2, 2]);
+        y = flatten(y, 1);
+    } else {
+        y = x * 2.0;
+    }
+    return y;
+}

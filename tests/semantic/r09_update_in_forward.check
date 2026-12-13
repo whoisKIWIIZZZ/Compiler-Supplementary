@@ -1,0 +1,4 @@
+reject
+r09_update_in_forward.tt:6:9: error: layer 的 forward 不能调用会更新权重的函数
+            train(loss);
+            ^

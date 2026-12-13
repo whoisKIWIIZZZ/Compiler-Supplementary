@@ -1,0 +1,7 @@
+int loud(int x) { print("call", x); return x; }
+void main() {
+    if (loud(0) && loud(1)) { print("no"); }
+    if (loud(2) || loud(3)) { print("yes"); }
+    int zero = loud(0);
+    print(zero != 0 && 10 / zero > 1);
+}

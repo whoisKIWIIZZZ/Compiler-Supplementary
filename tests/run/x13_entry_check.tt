@@ -1,0 +1,3 @@
+Tensor[B, B] square(Tensor[B, B] x) { return x @ x; }
+void call(int n) { print(sum(square(ones([n, 2])))); }
+void main() { call(2); call(3); }

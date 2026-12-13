@@ -1,0 +1,4 @@
+reject
+r03_broadcast_symbols.tt:2:14: error: 逐元素运算的形状无法广播: 左 [N], 右 [M], 需要 N == M, 反例: M=3, N=2
+        return a + b;
+                 ^

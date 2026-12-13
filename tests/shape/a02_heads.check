@@ -1,0 +1,4 @@
+accept
+f:
+  1:57 x : [B, T, D*H]
+  2:28 y : [B, H, T, D]

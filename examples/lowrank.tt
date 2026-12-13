@@ -1,0 +1,32 @@
+/*  低秩适配层 (LoRA 风格), 用来展示依赖形状的优化.
+    x @ down @ up 与 x @ (down @ up) 数学上相等, 但代价取决于各维大小.
+    编译器用符号代价做矩阵链动态规划, 自动选出更便宜的顺序. */
+const int WIDTH = 1024;
+const int RANK = 8;
+
+layer Adapter() {
+    param Tensor[WIDTH, WIDTH] base;
+    param Tensor[WIDTH, RANK] down;
+    param Tensor[RANK, WIDTH] up;
+
+    Tensor[N, WIDTH] forward(Tensor[N, WIDTH] x) {
+        // 写法直观但很慢: 先算出 WIDTH x WIDTH 的中间矩阵.
+        Tensor delta = x @ (down @ up);
+        // 一对互相抵消的转置, 以及重复计算的 x @ base.
+        Tensor plain = transpose(transpose(x, 0, 1), 0, 1) @ base;
+        return plain + delta + (x @ base) * 1.0;
+    }
+}
+
+Adapter adapter();
+
+void main() {
+    Tensor x = randn([32, WIDTH]);
+    int i = 0;
+    float total = 0;
+    while (i < 200) {
+        total = total + item(mean(adapter(x)));
+        i = i + 1;
+    }
+    print("mean", total / 200);
+}

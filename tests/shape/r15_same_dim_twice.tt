@@ -1,0 +1,2 @@
+Tensor[N, N] square(Tensor[N, N] x) { return x @ x; }
+void main() { print(square(zeros([3, 4]))); }

@@ -1,0 +1,4 @@
+reject
+r08_hidden_dimension.tt:1:17: error: 维度 H 没有单独出现在任何形参的某一维, 无法反推, 请改成 dim H 形参
+    Tensor[B, H, D] split(Tensor[B, H * D] x) {
+                    ^

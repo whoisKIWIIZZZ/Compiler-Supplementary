@@ -1,0 +1,6 @@
+layer A(dim C) {
+    param Tensor[C] w;
+    Tensor[C] forward(Tensor[C] x) { return x * w; }
+}
+A a(3);
+void main() { sgd(a(ones([3])), 0.1); }

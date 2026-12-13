@@ -1,0 +1,10 @@
+reject
+r01_undefined.tt:2:13: error: 未定义的名字: b
+        int a = b + 1;
+                ^
+r01_undefined.tt:3:5: error: 未定义的变量: c
+        c = 2;
+        ^
+r01_undefined.tt:4:5: error: 未定义的函数或层实例: foo
+        foo(a);
+        ^

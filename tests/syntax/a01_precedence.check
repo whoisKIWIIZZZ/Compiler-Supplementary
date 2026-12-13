@@ -1,0 +1,32 @@
+accept
+Unit
+  Func int f @1:5
+    Param int a @1:11
+    Param int b @1:18
+    Block @1:21
+      Return @2:5
+        Binary - @2:22
+          left: Binary + @2:14
+            left: Variable a @2:12
+            right: Binary * @2:18
+              left: Variable b @2:16
+              right: Number 2 @2:20
+          right: Binary % @2:27
+            left: Unary - @2:24
+              Variable a @2:25
+            right: Number 3 @2:29
+  Func void g @4:6
+    Param Tensor[2, 2] a @4:21
+    Param Tensor[2, 2] b @4:37
+    Block @4:40
+      Decl Tensor c @5:12
+        Binary + @5:22
+          left: Binary @ @5:18
+            left: Variable a @5:16
+            right: Variable b @5:20
+          right: Binary * @5:26
+            left: Variable a @5:24
+            right: Variable b @5:28
+      ExprStmt @6:5
+        Call print @6:5
+          Variable c @6:11

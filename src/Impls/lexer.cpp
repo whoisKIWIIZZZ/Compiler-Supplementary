@@ -1,4 +1,6 @@
 #include <cctype>
+#include <cstdlib>
+#include <unordered_map>
 
 #include "headers/lexer.h"
 using namespace std;
@@ -45,7 +47,7 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
                 p++;
             }
             if (p >= n) {
-                diags.report_error(st, "unterminated comment");
+                diags.report_error(st, "块注释没有结束");
                 return;
             }
             p += 2;
@@ -58,7 +60,8 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
 
 string scanid(string_view s, int& p, int& c) {
     const int st = p;
-    while (p < (int)s.length() &&(isalpha((unsigned)(s[p])) || s[p] == '_' || isdigit((unsigned)(s[p])))) {
+    while (p < (int)s.length() &&
+           (isalpha((unsigned char)(s[p])) || s[p] == '_' || isdigit((unsigned char)(s[p])))) {
         p++;
         c++;
     }
@@ -68,7 +71,7 @@ string scanid(string_view s, int& p, int& c) {
 // return string instead of ll
 string scanint(string_view s, int& p, int& c) {
     const int st = p;
-    while (p < (int)s.length() && isdigit((unsigned)(s[p]))) {
+    while (p < (int)s.length() && isdigit((unsigned char)(s[p]))) {
         p++;
         c++;
     }
@@ -88,34 +91,56 @@ long long parseint(const string& x) {
 }
 
 TokKind parseid(const string& x) {
-    if (x == "int") {
-        return TokKind::KwInt;
+    static const unordered_map<string, TokKind> keywords = {
+        {"int", TokKind::KwInt},       {"float", TokKind::KwFloat},
+        {"void", TokKind::KwVoid},     {"Tensor", TokKind::KwTensor},
+        {"Index", TokKind::KwIndex},   {"dim", TokKind::KwDim},
+        {"const", TokKind::KwConst},   {"layer", TokKind::KwLayer},
+        {"param", TokKind::KwParam},   {"if", TokKind::KwIf},
+        {"else", TokKind::KwElse},     {"while", TokKind::KwWhile},
+        {"break", TokKind::KwBreak},   {"continue", TokKind::KwContinue},
+        {"return", TokKind::KwReturn},
+    };
+
+    auto found = keywords.find(x);
+    if (found == keywords.end()) {
+        return TokKind::Ident;
     }
-    if (x == "void") {
-        return TokKind::KwVoid;
+    return found->second;
+}
+
+bool scan_fraction(string_view s, int& p, int& c) {
+    const int n = s.length();
+    int q = p;
+    bool accepted = false;
+
+    // 小数部分: 点后面至少一位数字才接受.
+    if (q + 1 < n && s[q] == '.' && isdigit((unsigned char)(s[q + 1]))) {
+        ++q;
+        while (q < n && isdigit((unsigned char)(s[q]))) {
+            ++q;
+        }
+        accepted = true;
+        c += q - p;
+        p = q;
     }
-    if (x == "const") {
-        return TokKind::KwConst;
+
+    // 指数部分: 读到数字才接受, 否则停在上一个接受位置, 即最长匹配的回退.
+    if (q < n && (s[q] == 'e' || s[q] == 'E')) {
+        ++q;
+        if (q < n && (s[q] == '+' || s[q] == '-')) {
+            ++q;
+        }
+        if (q < n && isdigit((unsigned char)(s[q]))) {
+            while (q < n && isdigit((unsigned char)(s[q]))) {
+                ++q;
+            }
+            accepted = true;
+            c += q - p;
+            p = q;
+        }
     }
-    if (x == "if") {
-        return TokKind::KwIf;
-    }
-    if (x == "else") {
-        return TokKind::KwElse;
-    }
-    if (x == "while") {
-        return TokKind::KwWhile;
-    }
-    if (x == "break") {
-        return TokKind::KwBreak;
-    }
-    if (x == "continue") {
-        return TokKind::KwContinue;
-    }
-    if (x == "return") {
-        return TokKind::KwReturn;
-    }
-    return TokKind::Ident;
+    return accepted;
 }
 
 int step_dfa_transition(int st, char ch) {
@@ -138,6 +163,10 @@ int step_dfa_transition(int st, char ch) {
             case '}': return 21;
             case ';': return 22;
             case ',': return 23;
+            case '@': return 24;
+            case '[': return 25;
+            case ']': return 26;
+            case '?': return 27;
         }
         return -1;
     }
@@ -217,17 +246,45 @@ ScanResult scan_next_token(string_view source, int p, int l, int c, Diagnostics&
 
     // 标识符: 首字符是字母或下划线, 后面可以跟数字.
     const char ch = source[p];
-    if (isalpha((unsigned)(ch)) || ch == '_') {
+    if (isalpha((unsigned char)(ch)) || ch == '_') {
         tok.lexeme = scanid(source, p, c);
         tok.kind = parseid(tok.lexeme);
         return {tok, p, l, c};
     }
 
-    if (isdigit((unsigned)(ch))) {
+    // 数值: 先取整数部分, 能继续匹配小数或指数时才是浮点常量.
+    if (isdigit((unsigned char)(ch))) {
         tok.lexeme = scanint(source, p, c);
+        if (scan_fraction(source, p, c)) {
+            tok.lexeme = string(source.substr(start, p - start));
+            tok.kind = TokKind::FloatConst;
+            tok.real = strtod(tok.lexeme.c_str(), nullptr);
+            return {tok, p, l, c};
+        }
+
         tok.kind = TokKind::IntConst;
         tok.value = parseint(tok.lexeme);
+        if (tok.value > 2147483647LL) {
+            diags.report_error(sl, "整数常量超出 int 范围: " + tok.lexeme);
+        }
         return {tok, p, l, c};
+    }
+
+    // 字符串: 不支持转义, 不允许跨行.
+    if (ch == '"') {
+        ++p;
+        while (p < n && source[p] != '"' && source[p] != '\n') {
+            ++p;
+        }
+        if (p >= n || source[p] == '\n') {
+            diags.report_error(sl, "字符串缺少右引号");
+            tok.kind = TokKind::Error;
+            return {tok, p, l, c + (p - start)};
+        }
+        ++p;
+        tok.lexeme = string(source.substr(start, p - start));
+        tok.kind = TokKind::StringConst;
+        return {tok, p, l, c + (p - start)};
     }
 
     // 运算符与界符: 跑 DFA, 记住最后一次接受的状态, 供最长匹配回退.
@@ -265,7 +322,7 @@ ScanResult scan_next_token(string_view source, int p, int l, int c, Diagnostics&
 
     // 非法字符: 报错后整字符消费掉, 否则外层会卡在原地反复报同一个字符.
     const int len = char_length(source, start);
-    diags.report_error(sl, "illegal character " + format(string(source.substr(start, len))));
+    diags.report_error(sl, "非法字符 " + format(string(source.substr(start, len))));
     p = start;
     l = sl.line;
     c = sl.column;

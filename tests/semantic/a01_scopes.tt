@@ -1,0 +1,6 @@
+const int N = 4;
+int f(int x) {
+    int y = x;
+    { int y = N; x = x + y; }
+    return x + y;
+}

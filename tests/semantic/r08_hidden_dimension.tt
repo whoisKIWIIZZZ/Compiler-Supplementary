@@ -1,0 +1,3 @@
+Tensor[B, H, D] split(Tensor[B, H * D] x) {
+    return reshape(x, [B, H, D]);
+}

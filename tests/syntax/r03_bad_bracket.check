@@ -1,0 +1,4 @@
+reject
+r03_bad_bracket.tt:1:13: error: 缺少 ']'
+    Tensor[B, 3 f(Tensor[B, 3] x) {
+                ^

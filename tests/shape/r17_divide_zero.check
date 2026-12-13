@@ -1,0 +1,4 @@
+reject
+r17_divide_zero.tt:1:23: error: 整数除以零
+    void main() { print(3 / (2 - 2)); }
+                          ^

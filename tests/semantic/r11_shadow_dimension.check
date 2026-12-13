@@ -1,0 +1,4 @@
+reject
+r11_shadow_dimension.tt:2:9: error: 重复定义: B
+        int B = 3;
+            ^

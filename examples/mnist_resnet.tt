@@ -1,0 +1,106 @@
+/*  带残差连接的卷积网络.
+    演示: 层的嵌套与复用, 卷积尺寸推导, 归一化, 学习率衰减, 按轮评测. */
+const int BATCH = 64;
+const int TRAIN = 60000;
+const int EPOCHS = 2;
+
+layer Linear(dim I, dim O) {
+    param Tensor[I, O] w;
+    param Tensor[O] b;
+
+    Tensor[N, O] forward(Tensor[N, I] x) {
+        return x @ w + b;
+    }
+}
+
+// 3x3 卷积, 填充 1, 步长 1 时不改变图像尺寸.
+layer Conv(dim IN, dim OUT) {
+    param Tensor[OUT, IN, 3, 3] kernel;
+    param Tensor[OUT, 1, 1] bias = zeros;
+
+    Tensor[N, OUT, H, W] forward(Tensor[N, IN, H, W] x) {
+        return conv2d(x, kernel, 1, 1) + bias;
+    }
+}
+
+// 对每个样本的全部通道和像素做归一化, 再乘以可学习的缩放.
+layer Norm(dim C) {
+    param Tensor[C, 1, 1] scale = ones;
+    param Tensor[C, 1, 1] shift = zeros;
+
+    Tensor[N, C, H, W] forward(Tensor[N, C, H, W] x) {
+        Tensor flat = layer_norm(flatten(x, 1));
+        return reshape(flat, [N, C, H, W]) * scale + shift;
+    }
+}
+
+// 残差块: 输出与输入形状相同, 才能相加.
+layer Residual(dim C) {
+    Conv conv1(C, C);
+    Conv conv2(C, C);
+    Norm norm1(C);
+    Norm norm2(C);
+
+    Tensor[N, C, H, W] forward(Tensor[N, C, H, W] x) {
+        Tensor y = relu(norm1(conv1(x)));
+        y = norm2(conv2(y));
+        return relu(x + y);
+    }
+}
+
+layer ResNet(dim C) {
+    Conv stem(1, C);
+    Residual block1(C);
+    Conv widen(C, 2 * C);
+    Residual block2(2 * C);
+    Linear head(2 * C * 7 * 7, 10);
+
+    Tensor[N, 10] forward(Tensor[N, 1, 28, 28] image) {
+        Tensor x = relu(stem(image));
+        Tensor[N, C, 14, 14] half = block1(max_pool2d(x, 2, 2));
+        Tensor[N, 2 * C, 7, 7] quarter = block2(relu(widen(max_pool2d(half, 2, 2))));
+        return head(flatten(quarter, 1));
+    }
+}
+
+ResNet net(16);
+
+float evaluate(int batches, dim B) {
+    int i = 0;
+    float correct = 0;
+    while (i < batches) {
+        Index guess = argmax(net(test_images(i * B, B)), 1);
+        correct = correct + item(sum(equal(guess, test_labels(i * B, B))));
+        i = i + 1;
+    }
+    return correct / (batches * B);
+}
+
+// 训练一轮, 返回平均损失.
+float train_epoch(float lr) {
+    int steps = TRAIN / BATCH;
+    int step = 0;
+    float total = 0;
+    while (step < steps) {
+        int start = step * BATCH;
+        Tensor loss = cross_entropy(net(train_images(start, BATCH)), train_labels(start, BATCH));
+        adam(loss, lr);
+        total = total + item(loss);
+        if (step % 300 == 0) {
+            print("  step", step, "loss", loss);
+        }
+        step = step + 1;
+    }
+    return total / steps;
+}
+
+void main() {
+    int epoch = 0;
+    float lr = 0.002;
+    while (epoch < EPOCHS) {
+        float loss = train_epoch(lr);
+        print("epoch", epoch, "loss", loss, "test accuracy", evaluate(20, 500));
+        lr = lr * 0.3;
+        epoch = epoch + 1;
+    }
+}

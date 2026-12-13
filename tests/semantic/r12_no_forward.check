@@ -1,0 +1,4 @@
+reject
+r12_no_forward.tt:1:7: error: layer A 必须恰好定义一个 forward 函数
+    layer A(dim C) {
+          ^

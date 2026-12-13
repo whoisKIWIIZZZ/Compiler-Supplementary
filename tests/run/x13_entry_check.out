@@ -1,0 +1,2 @@
+8.0000
+toytensor_rt.ShapeError: square 的形参 x: 实际形状 [3, 2], 应为 [3, 3]

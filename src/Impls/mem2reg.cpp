@@ -9,8 +9,8 @@ using namespace std;
 
 /*  alloca 能不能提升
 
-    条件: 地址不逃逸, 且每次使用都是 "load 它" 或 "把值 store 进它".
-    ToyC 没有取地址, 所以入口块的每个标量 alloca 都满足. */
+    条件: 每次使用都是 "load 它" 或 "把值 store 进它".
+    ToyTensor 没有取地址, 所以每个 alloca 都满足. */
 bool promotable(Value* alloca) {
     for (Value* user : alloca->users) {
         if (user->op == Opcode::LOAD && user->ops[0] == alloca) {
@@ -47,6 +47,16 @@ map<BasicBlock*, set<BasicBlock*>> build_frontier(const DomTree& dt) {
     return frontier;
 }
 
+/* 变量在当前位置的值. 栈空说明这条路径上还没有定义, 用 UNDEF 占位. */
+Value* stack_top(const vector<Value*>& stack) {
+    if (!stack.empty()) {
+        return stack.back();
+    }
+    Value* undef = new Value;
+    undef->kind = ValueKind::UNDEF;
+    return undef;
+}
+
 /* 沿支配树递归重命名. 每个可提升变量一个栈, 块入口压 phi, store 压新值, 出块恢复. */
 void rename_block(BasicBlock* bb, const DomTree& dt, const vector<Value*>& promoted,
                   map<BasicBlock*, map<Value*, Value*>>& phi_of,
@@ -60,54 +70,16 @@ void rename_block(BasicBlock* bb, const DomTree& dt, const vector<Value*>& promo
         }
     }
 
-    // 第一遍: 替换 load, 记录 store 的新值. 迭代器用下标, 删除后不前进.
-    for (int i = 0; i < static_cast<int>(bb->insts.size());) {
-        Value* inst = bb->insts[i];
-        if (inst->op == Opcode::LOAD && inst->ops[0]->kind == ValueKind::INST &&
-            inst->ops[0]->op == Opcode::ALLOCA) {
-            Value* alloca = inst->ops[0];
-            bool is_promoted = false;
-            for (Value* p : promoted) {
-                if (p == alloca) {
-                    is_promoted = true;
-                }
-            }
-            if (!is_promoted) {
-                i += 1;
-                continue;
-            }
-            Value* value = nullptr;
-            vector<Value*>& stack = stacks[alloca];
-            if (!stack.empty()) {
-                value = stack.back();
-            } else {
-                // 第三部分的声明一定会先写 0; 走到这里说明有不可达路径外的非法读.
-                value = make_const(IRType::I32, 0);
-            }
-            replace_uses(inst, value);
+    // 第一遍: 用栈顶值替换 load, 把 store 的值压栈. 先拷一份指令表, 下面会删指令.
+    const vector<Value*> insts = bb->insts;
+    for (Value* inst : insts) {
+        if (inst->op == Opcode::LOAD && stacks.count(inst->ops[0]) != 0) {
+            replace_uses(inst, stack_top(stacks[inst->ops[0]]));
             erase_inst(inst);
-            continue;
-        }
-
-        if (inst->op == Opcode::STORE && inst->ops.size() == 2 &&
-            inst->ops[1]->kind == ValueKind::INST && inst->ops[1]->op == Opcode::ALLOCA) {
-            Value* alloca = inst->ops[1];
-            bool is_promoted = false;
-            for (Value* p : promoted) {
-                if (p == alloca) {
-                    is_promoted = true;
-                }
-            }
-            if (!is_promoted) {
-                i += 1;
-                continue;
-            }
-            stacks[alloca].push_back(inst->ops[0]);
+        } else if (inst->op == Opcode::STORE && stacks.count(inst->ops[1]) != 0) {
+            stacks[inst->ops[1]].push_back(inst->ops[0]);
             erase_inst(inst);
-            continue;
         }
-
-        i += 1;
     }
 
     // 第二遍: 给后继的 phi 填入当前栈顶值.
@@ -121,12 +93,7 @@ void rename_block(BasicBlock* bb, const DomTree& dt, const vector<Value*>& promo
             if (phi_it == it->second.end()) {
                 continue;
             }
-            Value* value = make_const(IRType::I32, 0);
-            vector<Value*>& stack = stacks[alloca];
-            if (!stack.empty()) {
-                value = stack.back();
-            }
-            add_incoming(phi_it->second, value, bb);
+            add_incoming(phi_it->second, stack_top(stacks[alloca]), bb);
         }
     }
 
@@ -140,6 +107,44 @@ void rename_block(BasicBlock* bb, const DomTree& dt, const vector<Value*>& promo
     for (Value* alloca : promoted) {
         while (stacks[alloca].size() > saved[alloca]) {
             stacks[alloca].pop_back();
+        }
+    }
+}
+
+/*  删掉没有真正使用者的 phi, 得到剪枝 SSA
+
+    支配边界只看定义不看使用, 会给只在循环体内用到的变量也插上 phi.
+    从非 phi 指令用到的 phi 出发反向标记, 没被标记的都可以删. */
+void prune_phis(Function* f) {
+    set<Value*> live;
+    vector<Value*> work;
+    auto mark = [&](const Value* user) {
+        for (Value* op : user->ops) {
+            if (op->kind == ValueKind::INST && op->op == Opcode::PHI && live.insert(op).second) {
+                work.push_back(op);
+            }
+        }
+    };
+
+    vector<Value*> phis;
+    for (BasicBlock* bb : f->blocks) {
+        for (Value* x : bb->insts) {
+            if (x->op == Opcode::PHI) {
+                phis.push_back(x);
+            } else {
+                mark(x);
+            }
+        }
+    }
+    while (!work.empty()) {
+        Value* phi = work.back();
+        work.pop_back();
+        mark(phi);
+    }
+
+    for (Value* phi : phis) {
+        if (live.count(phi) == 0) {
+            erase_inst(phi);
         }
     }
 }
@@ -191,11 +196,15 @@ void mem2reg(Function* f) {
             BasicBlock* bb = work.back();
             work.pop_back();
             in_work.erase(bb);
-            for (BasicBlock* join : frontier[bb]) {
+            for (BasicBlock* join : dt.order) {
+                if (frontier[bb].count(join) == 0) {
+                    continue;
+                }
                 if (has_phi.count(join) != 0) {
                     continue;
                 }
-                Value* phi = make_inst(Opcode::PHI, IRType::I32, f, alloca->name);
+                Value* phi = make_inst(Opcode::PHI, alloca->elem, f, alloca->hint);
+                phi->loc = alloca->loc;
                 insert_phi(join, phi);
                 phi_of[join][alloca] = phi;
                 has_phi.insert(join);
@@ -220,11 +229,8 @@ void mem2reg(Function* f) {
         }
     }
 
-    set<BasicBlock*> phi_blocks;
-    for (auto& item : phi_of) {
-        phi_blocks.insert(item.first);
-    }
-    for (BasicBlock* bb : phi_blocks) {
+    for (BasicBlock* bb : dt.order) {
         simplify_phis(bb);
     }
+    prune_phis(f);
 }

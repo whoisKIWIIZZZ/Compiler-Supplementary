@@ -1,11 +1,9 @@
-/*  第五部分 · 中间代码优化总入口.
-
-    -opt 时在 IR 生成之后、目标代码生成之前调用一次, 原地修改整个 Module:
-      mem2reg -> 尾递归转循环 -> 内联 ->
-      (常量折叠 / CFG 简化 / CSE / DCE / LICM / 循环版本化 / 强度削减) 迭代到不动点.
-    结束后仍满足 verify_module 的规则. */
+/*  优化管线: 代数化简、矩阵链重排、分支折叠、CSE、DCE 反复执行到不动点. */
 #pragma once
+
+#include <ostream>
 
 #include "ir.h"
 
-void optimize_module(Module* m);
+/* 优化整个模块. stats 非空时每个函数写一行优化前后的指令数与矩阵乘代价. */
+void optimize_module(Module* m, ostream* stats);

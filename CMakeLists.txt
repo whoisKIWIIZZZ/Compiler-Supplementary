@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ToyCCompiler CXX)
+project(ToyTensor CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,10 +12,9 @@ endif()
 
 add_compile_options(-Wall -Wextra)
 
-# src/main.cpp 加上 src/Impls/ 下所有 .cpp; 新增 .cpp 后重新 make 会自动加入.
+# src/main.cpp 加上 src/Impls/ 下所有 .cpp; 新增 .cpp 后重新构建 会自动加入.
 file(GLOB IMPL_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/Impls/*.cpp)
 
-add_executable(compiler src/main.cpp ${IMPL_SOURCES})
-target_include_directories(compiler PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_executable(ttc src/main.cpp ${IMPL_SOURCES})
+target_include_directories(ttc PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
-# 可执行文件留在构建目录: 评测平台运行的是 build/compiler, 不是根目录的 ./compiler

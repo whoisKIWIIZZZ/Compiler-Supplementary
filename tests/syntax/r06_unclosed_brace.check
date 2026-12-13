@@ -1,0 +1,2 @@
+reject
+r06_unclosed_brace.tt:4:1: error: 缺少 '}'

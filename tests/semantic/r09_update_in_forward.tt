@@ -1,0 +1,9 @@
+void train(Tensor[] loss) { sgd(loss, 0.1); }
+layer Bad(dim C) {
+    param Tensor[C] w;
+    Tensor[] forward(Tensor[C] x) {
+        Tensor[] loss = sum(x * w);
+        train(loss);
+        return loss;
+    }
+}

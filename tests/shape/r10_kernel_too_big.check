@@ -1,0 +1,4 @@
+reject
+r10_kernel_too_big.tt:2:15: error: conv2d 的窗口 7 大于填充后的输入 4
+        print(sum(conv2d(zeros([1, 1, 4, 4]), zeros([1, 1, 7, 7]), 1, 0)));
+                  ^

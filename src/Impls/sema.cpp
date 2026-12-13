@@ -1,61 +1,108 @@
 #include "headers/sema.h"
-#include <cstdint>
-#include <optional>
+
+#include <algorithm>
+#include <map>
 #include <set>
 #include <unordered_map>
 
 using namespace std;
-enum class ValueType { INT, VOID, ERROR };
 
-/* 语法树上挂载的语义信息节点。编译原理课上讲过。 */
-struct ExpInfo {
-    ValueType type = ValueType::INT;
-    optional<int> constant;
-};
+enum class SymbolKind { VARIABLE, CONSTANT, DIMENSION, WEIGHT, FUNCTION, INSTANCE, LAYER };
 
 struct Symbol {
-    bool function = false;
-    bool constant = false;
-    Type type = Type::INT;
-    size_t parameter_count = 0;
-    SourceLoc loc;
-    optional<int> value;
+    SymbolKind kind = SymbolKind::VARIABLE;
+    Type type = Type::ERROR;
+    Func* func = nullptr;    // FUNCTION: 函数本身; INSTANCE: 层的 forward
+    Layer* layer = nullptr;  // LAYER
+    bool global = false;
 };
 
-/* 出口集合保留循环跳转, 防止不可达 return 掩盖可达的 break. */
+/* 语句的出口集合. 保留循环跳转, 防止不可达的 return 掩盖可达的 break. */
 enum Flow { NEXT = 1, RETURN = 2, BREAK = 4, CONTINUE = 8 };
+
+/* 一次函数调用的记录, 用来沿调用图传播副作用. */
+struct CallSite {
+    Func* callee = nullptr;
+    SourceLoc loc;
+};
 
 class SemaChecker {
   public:
-    explicit SemaChecker(Diagnostics& diagnostics);
+    explicit SemaChecker(Diagnostics& diags) : diags_(diags) {}
+
     void check_unit(Unit* unit);
 
   private:
-    Diagnostics& diagnostics_;
+    Diagnostics& diags_;
     vector<unordered_map<string, Symbol>> scopes_;
-    set<int> reported_lines_;
-    Type return_type_ = Type::VOID;
+    Func* func_ = nullptr;
+    bool in_layer_ = false;
     int loop_depth_ = 0;
+    map<Func*, vector<CallSite>> calls_;
+    set<Func*> updating_;  // 直接或间接更新权重的函数
 
     void error(SourceLoc loc, const string& message);
     Symbol* lookup(const string& name);
-    bool declare(const string& name, const Symbol& symbol);
-    ExpInfo check_expression(Expression* node);
-    ExpInfo require_integer_type(Expression* node);
-    int check_statement(Statement* node);
-    int check_statement_block(Statement* node, bool enter_scope);
+    void declare(const string& name, SourceLoc loc, Symbol symbol);
+
+    void check_layer(Layer* layer);
+    void check_instance(Instance* inst);
+    void check_function(Func* fn);
+    void collect_implicit(Func* fn);
+    void find_implicit(const Expression* expr, Func* fn);
+    void check_dimension(Expression* expr);
+    void check_effects(Unit* unit);
+
+    bool is_constant(const Expression* expr);
+    Type check_expression(Expression* expr);
+    Type check_unary(Expression* expr);
+    Type check_binary(Expression* expr);
+    Type check_call(Expression* expr);
+    Type check_builtin(Expression* expr);
+    Type check_value(Expression* expr);
+    void check_condition(Expression* expr);
+    void require_type(Expression* expr, Type want, const string& what);
+
+    int check_statement(Statement* stmt);
+    int check_block(Statement* stmt, bool enter_scope);
+    void check_decl(Statement* stmt);
+    void check_return(Statement* stmt);
 };
 
-SemaChecker::SemaChecker(Diagnostics& diagnostics) : diagnostics_(diagnostics) {}
+/* 实参类型 have 能不能传给 want. 只允许 int 到 float 的隐式转换. */
+bool convertible(Type have, Type want) {
+    if (have == want || have == Type::ERROR) {
+        return true;
+    }
+    return have == Type::INT && want == Type::FLOAT;
+}
 
-void SemaChecker::error(SourceLoc loc, const string& message) {
-    // 同一行只记一条报错, 避免后续连锁错误刷屏.
-    if (reported_lines_.insert(loc.line).second) {
-        diagnostics_.report_error(loc, message);
+bool is_tensor(Type type) {
+    return type == Type::TENSOR || type == Type::INDEX;
+}
+
+bool is_number(Type type) {
+    return type == Type::INT || type == Type::FLOAT;
+}
+
+/* 内建签名里一个形参字符对应的检查. */
+bool accepts(char want, Type have) {
+    switch (want) {
+        case 'T': return convertible(have, Type::TENSOR);
+        case 'I': return convertible(have, Type::INDEX);
+        case 'A': return is_tensor(have) || have == Type::ERROR;
+        case 'i': return convertible(have, Type::INT);
+        case 'f': return convertible(have, Type::FLOAT);
+        case 'S': return have == Type::SHAPE || have == Type::ERROR;
+        default: return false;
     }
 }
 
-/* 在从后往前的每一个作用域都寻找指定的name */
+void SemaChecker::error(SourceLoc loc, const string& message) {
+    diags_.report_error(loc, message);
+}
+
+/* 从最内层作用域向外找, 找不到返回空. */
 Symbol* SemaChecker::lookup(const string& name) {
     for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
         auto found = scope->find(name);
@@ -63,200 +110,553 @@ Symbol* SemaChecker::lookup(const string& name) {
             return &found->second;
         }
     }
-
     return nullptr;
 }
 
-/* 向scope_中注册一个<name,Symbol>，记录这个标志符的各种属性 */
-bool SemaChecker::declare(const string& name, const Symbol& symbol) {
+/*  在当前作用域登记名字.
+    维度变量会出现在形状里, 被遮蔽后报错信息会产生歧义, 因此不允许遮蔽维度和全局名字. */
+void SemaChecker::declare(const string& name, SourceLoc loc, Symbol symbol) {
+    if (name.empty()) {
+        return;
+    }
+    if (is_builtin(name)) {
+        error(loc, "不能重新定义内建函数 " + name);
+        return;
+    }
+
     auto& scope = scopes_.back();
     if (scope.find(name) != scope.end()) {
-        error(symbol.loc, "duplicate declaration: " + name); // 重复声明了
-        return false;
+        error(loc, "重复定义: " + name);
+        return;
     }
+
+    const Symbol* outer = lookup(name);
+    if (outer != nullptr && outer->kind != SymbolKind::VARIABLE) {
+        error(loc, "名字 " + name + " 与外层的常量、维度、权重、函数或层冲突");
+        return;
+    }
+
+    symbol.global = scopes_.size() == 1;
     scope.insert({name, symbol});
-    return true;
 }
 
-/* check functions. We check [type] [func_name] ([params]), then go into the block.
-  exits区分不同的返回方式.
-*/
+/*  检查整个源文件
+
+    过程:
+      · 先登记全局常量与层, 它们只能引用前面的定义.
+      · 再登记顶层实例与全部函数名, 使函数之间可以互相调用.
+      · 逐个检查函数体, 最后沿调用图检查副作用. */
 void SemaChecker::check_unit(Unit* unit) {
     scopes_.emplace_back();
-    declare("getint", {true, false, Type::INT, 0, {}, {}});  // [func,const,type,params,loc,params-val]
-    declare("putint", {true, false, Type::VOID, 1, {}, {}}); // 这里getint和putint是必要的,因为libctoy.a
 
-    bool has_main = false;
-    for (Func* function : unit->funcs) { // 一个个处理func，有main就记录
-        declare(function->name, {true, false, function->return_type, function->params.size(), function->loc, {}});
-
-        if (function->name == "main") {
-            has_main = true;
-            if (function->return_type != Type::INT || !function->params.empty()) {
-                error(function->loc, "main must have signature int main()");
-            }
+    for (Statement* stmt : unit->consts) {
+        if (!is_number(stmt->spec.kind)) {
+            error(stmt->spec.loc, "全局常量只能是 int 或 float");
         }
-
-        scopes_.emplace_back(); // remark：上面是处理函数名，下面是函数形参和Stmts，所以新开一个scope
-        for (const Parameter& p : function->params) {
-            declare(p.name, {false, false, Type::INT, 0, p.loc, {}});
+        if (!stmt->expr) {
+            continue;
         }
-
-        return_type_ = function->return_type;
-        loop_depth_ = 0;
-        int exits = check_statement_block(function->body, false);   // 检查返回值
-        if (return_type_ == Type::INT && (exits & NEXT)) {
-            error(function->body->rbrace_loc, "int function may exit without returning a value");
+        if (!is_constant(stmt->expr)) {
+            error(stmt->expr->loc, "全局常量的初值必须是编译期常量");
         }
-        scopes_.pop_back();
+        require_type(stmt->expr, stmt->spec.kind, "常量 " + stmt->name + " 的初值");
+        declare(stmt->name, stmt->loc, {SymbolKind::CONSTANT, stmt->spec.kind});
     }
 
-    if (!has_main) {
-        error(unit->end_loc, "missing main");
+    // 层里可以调用全局函数, 所以先登记函数名再检查层.
+    for (Func* fn : unit->funcs) {
+        declare(fn->name, fn->loc, {SymbolKind::FUNCTION, fn->ret.kind, fn});
+        if (fn->name == "main" && (fn->ret.kind != Type::VOID || !fn->params.empty())) {
+            error(fn->loc, "main 的形式必须是 void main()");
+        }
+    }
+    for (Func* fn : unit->funcs) {
+        collect_implicit(fn);
+    }
+
+    for (Layer* layer : unit->layers) {
+        check_layer(layer);
+    }
+    for (Instance* inst : unit->instances) {
+        check_instance(inst);
+    }
+    for (Func* fn : unit->funcs) {
+        check_function(fn);
+    }
+    check_effects(unit);
+}
+
+void SemaChecker::check_layer(Layer* layer) {
+    in_layer_ = true;
+    scopes_.emplace_back();
+    for (const Parameter& dim : layer->dims) {
+        declare(dim.name, dim.loc, {SymbolKind::DIMENSION, Type::INT});
+    }
+
+    static const set<string> inits = {"", "zeros", "ones", "normal", "kaiming"};
+    for (Weight* weight : layer->weights) {
+        if (weight->spec.kind != Type::TENSOR || !weight->spec.shaped) {
+            error(weight->spec.loc, "权重必须写成带形状的 Tensor");
+        }
+        for (Expression* dim : weight->spec.dims) {
+            check_dimension(dim);
+            if (dim->kind == ExpKind::UNKNOWN) {
+                error(dim->loc, "权重的形状不能含未知维度");
+            }
+        }
+        if (inits.count(weight->init) == 0) {
+            error(weight->loc,
+                  "未知的初始化方式 " + weight->init + ", 可用 zeros / ones / normal / kaiming");
+        }
+        declare(weight->name, weight->loc, {SymbolKind::WEIGHT, Type::TENSOR});
+    }
+    for (Instance* inst : layer->instances) {
+        check_instance(inst);
+    }
+
+    if (layer->methods.size() != 1 || layer->methods[0]->name != "forward") {
+        error(layer->loc, "layer " + layer->name + " 必须恰好定义一个 forward 函数");
+    }
+    for (Func* fn : layer->methods) {
+        collect_implicit(fn);
+        check_function(fn);
+    }
+    scopes_.pop_back();
+    in_layer_ = false;
+
+    // 层体检查完才登记名字, 因此层不能包含自己, 实例关系不会成环.
+    Symbol symbol = {SymbolKind::LAYER, Type::ERROR};
+    symbol.layer = layer;
+    declare(layer->name, layer->loc, symbol);
+}
+
+void SemaChecker::check_instance(Instance* inst) {
+    for (Expression* arg : inst->args) {
+        check_dimension(arg);
+    }
+
+    Symbol* symbol = lookup(inst->layer);
+    if (symbol == nullptr || symbol->kind != SymbolKind::LAYER) {
+        error(inst->layer_loc, "未定义的层: " + inst->layer);
+        declare(inst->name, inst->loc, {SymbolKind::INSTANCE, Type::ERROR});
+        return;
+    }
+
+    Layer* layer = symbol->layer;
+    if (inst->args.size() != layer->dims.size()) {
+        error(inst->loc, "层 " + layer->name + " 需要 " + to_string(layer->dims.size()) +
+                             " 个维度参数, 实际给了 " + to_string(inst->args.size()) + " 个");
+    }
+    Symbol instance = {SymbolKind::INSTANCE, Type::ERROR};
+    if (layer->methods.size() == 1) {
+        instance.func = layer->methods[0];
+        instance.type = instance.func->ret.kind;
+    }
+    declare(inst->name, inst->loc, instance);
+}
+
+/* 在形参形状里找没有定义过的名字, 把它们登记成隐式维度变量. */
+void SemaChecker::find_implicit(const Expression* expr, Func* fn) {
+    if (expr == nullptr) {
+        return;
+    }
+    if (expr->kind == ExpKind::VARIABLE) {
+        bool is_param = false;
+        for (const Parameter& param : fn->params) {
+            is_param = is_param || param.name == expr->name;
+        }
+        vector<string>& dims = fn->implicit_dims;
+        const bool seen = find(dims.begin(), dims.end(), expr->name) != dims.end();
+        if (!is_param && !seen && lookup(expr->name) == nullptr) {
+            dims.push_back(expr->name);
+        }
+        return;
+    }
+    find_implicit(expr->lhs, fn);
+    find_implicit(expr->rhs, fn);
+}
+
+/*  收集隐式维度变量, 并检查每个变量都单独占据某个形参的某一维.
+    只以 H*D 这种形式出现的变量无法由实参形状反推, 必须改成显式的 dim 形参. */
+void SemaChecker::collect_implicit(Func* fn) {
+    for (const Parameter& param : fn->params) {
+        for (const Expression* dim : param.spec.dims) {
+            find_implicit(dim, fn);
+        }
+    }
+
+    for (const string& name : fn->implicit_dims) {
+        bool bare = false;
+        SourceLoc loc = fn->loc;
+        for (const Parameter& param : fn->params) {
+            for (const Expression* dim : param.spec.dims) {
+                bare = bare || (dim->kind == ExpKind::VARIABLE && dim->name == name);
+            }
+        }
+        if (!bare) {
+            error(loc, "维度 " + name + " 没有单独出现在任何形参的某一维, 无法反推, 请改成 dim " +
+                           name + " 形参");
+        }
     }
 }
 
-/* 一个表达式的type必须是int，用于 + - * / if(...) 赋值的右边等。  */
-ExpInfo SemaChecker::require_integer_type(Expression* node) {
-    ExpInfo result = check_expression(node);
+/* 检查签名、权重、实例实参里的维度表达式: 只能由整数、维度变量、全局 int 常量和四则运算组成. */
+void SemaChecker::check_dimension(Expression* expr) {
+    expr->type = Type::INT;
+    switch (expr->kind) {
+        case ExpKind::NUMBER:
+        case ExpKind::UNKNOWN: return;
+        case ExpKind::VARIABLE: {
+            const Symbol* symbol = lookup(expr->name);
+            const bool usable =
+                symbol != nullptr && symbol->type == Type::INT &&
+                (symbol->kind == SymbolKind::DIMENSION || symbol->kind == SymbolKind::CONSTANT);
+            if (!usable) {
+                error(expr->loc, expr->name + " 不是维度变量或 int 常量");
+            }
+            return;
+        }
+        case ExpKind::BINARY: {
+            const BinaryOp op = expr->binary_op;
+            if (op == BinaryOp::ADD || op == BinaryOp::SUB || op == BinaryOp::MUL ||
+                op == BinaryOp::DIV) {
+                check_dimension(expr->lhs);
+                check_dimension(expr->rhs);
+                return;
+            }
+            break;
+        }
+        default: break;
+    }
+    error(expr->loc, "维度表达式只能使用整数、维度变量和 + - * /");
+}
 
-    if (result.type == ValueType::VOID) {//在CALL的时候有概率被触发,解决这个问题
-        error(node->loc, "void expression used as a value");
-        result.type = ValueType::ERROR;
+void SemaChecker::check_function(Func* fn) {
+    func_ = fn;
+    loop_depth_ = 0;
+    scopes_.emplace_back();
+
+    for (const string& name : fn->implicit_dims) {
+        declare(name, fn->loc, {SymbolKind::DIMENSION, Type::INT});
+    }
+    for (const Parameter& param : fn->params) {
+        const bool is_dim = param.spec.kind == Type::DIM;
+        if (param.spec.kind == Type::VOID) {
+            error(param.loc, "形参不能是 void");
+        }
+        if (is_dim) {
+            declare(param.name, param.loc, {SymbolKind::DIMENSION, Type::INT});
+        } else {
+            declare(param.name, param.loc, {SymbolKind::VARIABLE, param.spec.kind});
+        }
+    }
+    for (Parameter& param : fn->params) {
+        for (Expression* dim : param.spec.dims) {
+            check_dimension(dim);
+        }
+    }
+    for (Expression* dim : fn->ret.dims) {
+        check_dimension(dim);
     }
 
+    // 形参与函数体最外层共用同一个作用域.
+    const int exits = check_block(fn->body, false);
+    if (fn->ret.kind != Type::VOID && (exits & NEXT)) {
+        error(fn->body->rbrace_loc, "函数 " + fn->name + " 可能没有返回值就结束");
+    }
+    scopes_.pop_back();
+}
+
+/*  副作用检查: layer 的 forward 不能直接或间接更新权重.
+
+    优化器把读权重当成纯操作, 一次 forward 期间权重不变是它的前提.
+    做法是在调用图上迭代, 把"会更新权重"从被调函数传播到调用者, 直到不动点. */
+void SemaChecker::check_effects(Unit* unit) {
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto& [caller, sites] : calls_) {
+            for (const CallSite& site : sites) {
+                if (updating_.count(site.callee) != 0 && updating_.insert(caller).second) {
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    for (Layer* layer : unit->layers) {
+        for (Func* fn : layer->methods) {
+            for (const CallSite& site : calls_[fn]) {
+                if (updating_.count(site.callee) != 0) {
+                    error(site.loc, "layer 的 forward 不能调用会更新权重的函数");
+                }
+            }
+        }
+    }
+}
+
+/* 表达式是否只由字面量、全局常量和运算符组成. */
+bool SemaChecker::is_constant(const Expression* expr) {
+    switch (expr->kind) {
+        case ExpKind::NUMBER:
+        case ExpKind::REAL: return true;
+        case ExpKind::VARIABLE: {
+            const Symbol* symbol = lookup(expr->name);
+            return symbol != nullptr && symbol->kind == SymbolKind::CONSTANT;
+        }
+        case ExpKind::UNARY: return is_constant(expr->lhs);
+        case ExpKind::BINARY: {
+            const bool logical =
+                expr->binary_op == BinaryOp::AND || expr->binary_op == BinaryOp::OR;
+            return !logical && is_constant(expr->lhs) && is_constant(expr->rhs);
+        }
+        default: return false;
+    }
+}
+
+/* 求类型并写回节点. 已经报过错的子表达式得到 ERROR, 上层不再重复报. */
+Type SemaChecker::check_expression(Expression* expr) {
+    switch (expr->kind) {
+        case ExpKind::NUMBER: expr->type = Type::INT; break;
+        case ExpKind::REAL: expr->type = Type::FLOAT; break;
+        case ExpKind::TEXT: expr->type = Type::STRING; break;
+        case ExpKind::UNARY: expr->type = check_unary(expr); break;
+        case ExpKind::BINARY: expr->type = check_binary(expr); break;
+        case ExpKind::CALL: expr->type = check_call(expr); break;
+        case ExpKind::SHAPE:
+            for (Expression* dim : expr->args) {
+                require_type(dim, Type::INT, "形状的每一维");
+            }
+            expr->type = Type::SHAPE;
+            break;
+        case ExpKind::UNKNOWN:
+            error(expr->loc, "? 只能用在类型标注里");
+            expr->type = Type::ERROR;
+            break;
+        case ExpKind::VARIABLE: {
+            const Symbol* symbol = lookup(expr->name);
+            expr->type = Type::ERROR;
+            if (symbol == nullptr) {
+                error(expr->loc, "未定义的名字: " + expr->name);
+            } else if (symbol->kind == SymbolKind::FUNCTION ||
+                       symbol->kind == SymbolKind::INSTANCE || symbol->kind == SymbolKind::LAYER) {
+                error(expr->loc, expr->name + " 不是变量, 不能直接当值使用");
+            } else {
+                expr->type = symbol->type;
+            }
+            break;
+        }
+    }
+    return expr->type;
+}
+
+/* 求一个要参与运算的值的类型, 排除 void、字符串和形状列表. */
+Type SemaChecker::check_value(Expression* expr) {
+    const Type type = check_expression(expr);
+    if (type == Type::VOID || type == Type::STRING || type == Type::SHAPE) {
+        error(expr->loc, string(type_name(type)) + " 不能参与运算");
+        return Type::ERROR;
+    }
+    return type;
+}
+
+void SemaChecker::require_type(Expression* expr, Type want, const string& what) {
+    const Type have = check_expression(expr);
+    if (!convertible(have, want)) {
+        error(expr->loc, what + "需要 " + type_name(want) + ", 实际是 " + type_name(have));
+    }
+}
+
+Type SemaChecker::check_unary(Expression* expr) {
+    const Type type = check_value(expr->lhs);
+    if (type == Type::ERROR) {
+        return type;
+    }
+    if (type == Type::INDEX) {
+        error(expr->loc, "Index 不能参与算术运算");
+        return Type::ERROR;
+    }
+    if (expr->unary_op == UnaryOp::NOT && type != Type::INT) {
+        error(expr->loc, "! 需要 int, 实际是 " + string(type_name(type)));
+        return Type::ERROR;
+    }
+    return type;
+}
+
+Type SemaChecker::check_binary(Expression* expr) {
+    const Type left = check_value(expr->lhs);
+    const Type right = check_value(expr->rhs);
+    if (left == Type::ERROR || right == Type::ERROR) {
+        return Type::ERROR;
+    }
+
+    const string pair = string(type_name(left)) + " 和 " + type_name(right);
+    const string op = binary_name(expr->binary_op);
+    const bool numbers = is_number(left) && is_number(right);
+    const bool ints = left == Type::INT && right == Type::INT;
+
+    switch (expr->binary_op) {
+        case BinaryOp::ADD:
+        case BinaryOp::SUB:
+        case BinaryOp::MUL:
+        case BinaryOp::DIV:
+            if (left == Type::INDEX || right == Type::INDEX) {
+                error(expr->loc, "Index 不能参与算术运算");
+                return Type::ERROR;
+            }
+            if (!numbers) {
+                return Type::TENSOR;
+            }
+            return ints ? Type::INT : Type::FLOAT;
+        case BinaryOp::MATMUL:
+            if (left == Type::TENSOR && right == Type::TENSOR) {
+                return Type::TENSOR;
+            }
+            error(expr->loc, "@ 的两边都必须是 Tensor, 实际是 " + pair);
+            return Type::ERROR;
+        case BinaryOp::LT:
+        case BinaryOp::GT:
+        case BinaryOp::LE:
+        case BinaryOp::GE:
+        case BinaryOp::EQ:
+        case BinaryOp::NE:
+            if (numbers) {
+                return Type::INT;
+            }
+            error(expr->loc, op + " 只能比较标量, 实际是 " + pair);
+            return Type::ERROR;
+        case BinaryOp::MOD:
+        case BinaryOp::AND:
+        case BinaryOp::OR:
+            if (ints) {
+                return Type::INT;
+            }
+            error(expr->loc, op + " 的两边都必须是 int, 实际是 " + pair);
+            return Type::ERROR;
+    }
+    return Type::ERROR;
+}
+
+/* 按实参个数和类型选内建重载. 没有合适的就报错. */
+Type SemaChecker::check_builtin(Expression* expr) {
+    vector<const Builtin*> overloads = find_builtins(expr->name);
+    string have;
+    bool poisoned = false;
+    for (Expression* arg : expr->args) {
+        const Type type = check_expression(arg);
+        have += have.empty() ? "" : ", ";
+        have += type_name(type);
+        poisoned = poisoned || type == Type::ERROR;
+        if (type == Type::VOID) {
+            error(arg->loc, "void 不能作为实参");
+            poisoned = true;
+        }
+    }
+
+    if (overloads[0]->id == BuiltinId::PRINT) {
+        for (Expression* arg : expr->args) {
+            if (arg->type == Type::SHAPE) {
+                error(arg->loc, "print 不能输出形状列表");
+            }
+        }
+        expr->builtin = overloads[0];
+        return Type::VOID;
+    }
+
+    for (const Builtin* candidate : overloads) {
+        bool matched = candidate->params.size() == expr->args.size();
+        for (size_t i = 0; matched && i < expr->args.size(); ++i) {
+            matched = accepts(candidate->params[i], expr->args[i]->type);
+        }
+        if (matched) {
+            expr->builtin = candidate;
+            break;
+        }
+    }
+    if (expr->builtin == nullptr) {
+        if (!poisoned) {
+            error(expr->loc, "内建函数 " + expr->name + " 没有接受 (" + have + ") 的形式");
+        }
+        return Type::ERROR;
+    }
+
+    if (expr->builtin->id == BuiltinId::UPDATE) {
+        updating_.insert(func_);
+        if (in_layer_) {
+            error(expr->loc, "layer 的 forward 不能更新权重");
+        }
+    }
+    switch (expr->builtin->result) {
+        case 'T': return Type::TENSOR;
+        case 'I': return Type::INDEX;
+        case 'i': return Type::INT;
+        case 'f': return Type::FLOAT;
+        case '0': return expr->args[0]->type;
+        default: return Type::VOID;
+    }
+}
+
+Type SemaChecker::check_call(Expression* expr) {
+    if (is_builtin(expr->name)) {
+        return check_builtin(expr);
+    }
+
+    const Symbol* symbol = lookup(expr->name);
+    const bool callable = symbol != nullptr && (symbol->kind == SymbolKind::FUNCTION ||
+                                                symbol->kind == SymbolKind::INSTANCE);
+    if (!callable) {
+        error(expr->loc, symbol == nullptr ? "未定义的函数或层实例: " + expr->name
+                                           : expr->name + " 不能被调用");
+        for (Expression* arg : expr->args) {
+            check_expression(arg);
+        }
+        return Type::ERROR;
+    }
+    if (in_layer_ && symbol->kind == SymbolKind::INSTANCE && symbol->global) {
+        error(expr->loc, "layer 里只能使用自己的子层, 不能使用顶层实例 " + expr->name);
+    }
+
+    Func* callee = symbol->func;
+    const Type result = symbol->type;
+    if (callee == nullptr) {
+        return Type::ERROR;
+    }
+    calls_[func_].push_back({callee, expr->loc});
+
+    if (callee->params.size() != expr->args.size()) {
+        error(expr->loc, expr->name + " 需要 " + to_string(callee->params.size()) +
+                             " 个实参, 实际给了 " + to_string(expr->args.size()) + " 个");
+    }
+    for (size_t i = 0; i < expr->args.size(); ++i) {
+        if (i >= callee->params.size()) {
+            check_expression(expr->args[i]);
+            continue;
+        }
+        Type want = callee->params[i].spec.kind;
+        if (want == Type::DIM) {
+            want = Type::INT;
+        }
+        require_type(expr->args[i], want, "实参 " + callee->params[i].name + " ");
+    }
     return result;
 }
 
-/* 表达式后序分析.
-
-    输入: 完整 AST 的表达式节点.
-    过程:
-      · 最近绑定决定名称种类, 错误类型抑制后续连锁诊断.
-      · 遍历全部实参和操作数, 独立错误仍继续收集.
-      · 仅传播可证明且在 int 范围内的常量, 宿主计算使用 64 位整数.
-    输出: 类型和可选常量值; 错误时返回 ERROR. */
-ExpInfo SemaChecker::check_expression(Expression* node) {
-    if (!node) {
-        return {ValueType::ERROR, {}};
+void SemaChecker::check_condition(Expression* expr) {
+    const Type type = check_expression(expr);
+    if (type != Type::INT && type != Type::ERROR) {
+        error(expr->loc, "条件必须是 int, 实际是 " + string(type_name(type)));
     }
-
-    if (node->kind == ExpKind::NUMBER) {
-        return {ValueType::INT, node->value};
-    }
-
-    if (node->kind == ExpKind::VARIABLE || node->kind == ExpKind::CALL) {   // 变量或者函数调用
-        Symbol* symbol = lookup(node->name);
-        bool valid = symbol && symbol->function == (node->kind == ExpKind::CALL); // 已经声明，且用法和它自己的属性一致（比如没有把函数当变量用）
-
-        if (!valid) {
-            error(node->loc, "undeclared name or wrong symbol kind: " + node->name);
-        }
-
-        if (node->kind == ExpKind::VARIABLE) { // 如果是变量
-            if (valid) {
-                return {ValueType::INT, symbol->value};
-            }
-            return {ValueType::ERROR, {}};
-        }
-
-        // 现在处理call的参数
-        bool arguments_valid = true;
-        for (Expression* argument : node->args) {   // 循环检查每个实参，如果是void就报错
-            ExpInfo info = check_expression(argument);
-            if (info.type == ValueType::VOID) {
-                error(node->loc, "argument must have type int");
-            }
-            if (info.type != ValueType::INT) {
-                arguments_valid = false;
-            }
-        }
-
-        if (!valid) {
-            return {ValueType::ERROR, {}};
-        }
-        if (node->args.size() != symbol->parameter_count) {
-            error(node->loc, "wrong argument count");
-            arguments_valid = false;
-        }
-        if (!arguments_valid) {
-            return {ValueType::ERROR, {}};
-        }
-        if (symbol->type == Type::INT) {
-            return {ValueType::INT, {}};
-        }
-        return {ValueType::VOID, {}};
-    }
-
-    // 现在处理 binary or unary
-    ExpInfo left = require_integer_type(node->lhs);
-    if (node->kind == ExpKind::UNARY) {
-        if (left.constant) {
-            if (node->unary_op == UnaryOp::MINUS) {
-                *left.constant = -*left.constant;
-            }
-            if (node->unary_op == UnaryOp::NOT) {
-                *left.constant = !*left.constant;
-            }
-        }
-        // if (left.constant && (*left.constant < INT32_MIN || *left.constant > INT32_MAX)) {
-        //     left.constant.reset();
-        // }
-        return left;
-    }
-
-    ExpInfo right = require_integer_type(node->rhs);
-    if (left.type == ValueType::ERROR || right.type == ValueType::ERROR) {
-        return {ValueType::ERROR, {}};
-    }
-    if ((node->binary_op == BinaryOp::DIV || node->binary_op == BinaryOp::MOD) && right.constant && *right.constant == 0) {
-        error(node->loc, "constant division or remainder by zero"); // 除0
-        return {ValueType::ERROR, {}};
-    }
-    if (left.constant && node->binary_op == BinaryOp::AND && !*left.constant) { // 能直接算的就直接算
-        return {ValueType::INT, 0};
-    }
-    if (left.constant && node->binary_op == BinaryOp::OR && *left.constant) {
-        return {ValueType::INT, 1};
-    }
-    if (!left.constant || !right.constant) {
-        return {};
-    }
-
-    int lhs = *left.constant;
-    int rhs = *right.constant;
-    int value = 0;
-    switch (node->binary_op) {
-        case BinaryOp::ADD: value = lhs + rhs; break;
-        case BinaryOp::SUB: value = lhs - rhs; break;
-        case BinaryOp::MUL: value = lhs * rhs; break;
-        case BinaryOp::DIV: value = lhs / rhs; break;
-        case BinaryOp::MOD: value = lhs % rhs; break;
-        case BinaryOp::LT: value = lhs < rhs; break;
-        case BinaryOp::GT: value = lhs > rhs; break;
-        case BinaryOp::LE: value = lhs <= rhs; break;
-        case BinaryOp::GE: value = lhs >= rhs; break;
-        case BinaryOp::EQ: value = lhs == rhs; break;
-        case BinaryOp::NE: value = lhs != rhs; break;
-        case BinaryOp::AND: value = lhs && rhs; break;
-        case BinaryOp::OR: value = lhs || rhs; break;
-    }
-    // if (value < INT32_MIN || value > INT32_MAX) {
-    //     return {};
-    // }
-    return {ValueType::INT, value};
 }
 
-/* enter_scope 仅在 block 内还有 {} 包裹的语句时为真, 目的是多开一个独立的作用域.
-   例如 int f(int x) { { int x = 1; return x; } }. */
-int SemaChecker::check_statement_block(Statement* node, bool enter_scope) {
+int SemaChecker::check_block(Statement* stmt, bool enter_scope) {
     if (enter_scope) {
         scopes_.emplace_back();
     }
 
     int exits = NEXT;
-    for (Statement* child : node->stmts) {
-        int child_exits = check_statement(child);
+    for (Statement* child : stmt->stmts) {
+        const int child_exits = check_statement(child);
+        // 前面的语句已经不会往下走时, 后面的出口不可达, 不计入.
         if (exits & NEXT) {
             exits = (exits & ~NEXT) | child_exits;
         }
@@ -265,120 +665,104 @@ int SemaChecker::check_statement_block(Statement* node, bool enter_scope) {
     if (enter_scope) {
         scopes_.pop_back();
     }
-
     return exits;
 }
 
-/* 结构化控制流分析.
+void SemaChecker::check_decl(Statement* stmt) {
+    const Type want = stmt->spec.kind;
+    for (Expression* dim : stmt->spec.dims) {
+        if (dim->kind != ExpKind::UNKNOWN) {
+            require_type(dim, Type::INT, "形状的每一维");
+        }
+    }
+    if (want == Type::VOID) {
+        error(stmt->spec.loc, "变量不能是 void");
+    }
+    require_type(stmt->expr, want, "变量 " + stmt->name + " 的初值");
 
-    输入: 语句节点及当前函数、循环上下文.
-    过程:
-      · 声明和表达式检查更新符号信息, 块管理作用域生命周期.
-      · 分支合并可达出口, 可证明的条件只保留对应路径.
-      · 循环消费自身的 break 与 continue, return 继续向函数传播.
-    输出: NEXT、RETURN、BREAK、CONTINUE 的出口集合. */
-int SemaChecker::check_statement(Statement* node) {
-    switch (node->kind) {
-        // 回去,这就是int f(int x) { { int x = 1; return x; } }
-        // 注意statement是可以产生block的
-        case StatementKind::BLOCK: return check_statement_block(node, true);
+    // 初值检查完再登记, 这样 Tensor x = x; 里的 x 指向外层.
+    const SymbolKind kind = stmt->is_const ? SymbolKind::CONSTANT : SymbolKind::VARIABLE;
+    declare(stmt->name, stmt->loc, {kind, want});
+}
+
+void SemaChecker::check_return(Statement* stmt) {
+    const Type want = func_->ret.kind;
+    if (want == Type::VOID) {
+        if (stmt->expr) {
+            check_expression(stmt->expr);
+            error(stmt->loc, "void 函数不能返回值");
+        }
+        return;
+    }
+    if (!stmt->expr) {
+        error(stmt->loc, "函数 " + func_->name + " 必须返回 " + type_name(want));
+        return;
+    }
+    require_type(stmt->expr, want, "返回值");
+}
+
+/*  结构化控制流分析, 返回语句的出口集合.
+      · 分支合并两边的出口.
+      · 循环消费自己的 break 与 continue, return 继续向函数传播. */
+int SemaChecker::check_statement(Statement* stmt) {
+    switch (stmt->kind) {
+        case StatementKind::BLOCK: return check_block(stmt, true);
         case StatementKind::EMPTY: return NEXT;
-        case StatementKind::EXPR: {
-            check_expression(node->expr);
-            return NEXT;
-        }
-        case StatementKind::DECL: {
-            // int x [= 1];
-            bool inserted = declare(node->name, {false, node->is_const, Type::INT, 0, node->loc, {}}); // 当前名字插入 scope_
-
-            if (node->is_const && !node->expr) { // 如果是常量却没有初始化
-                error(node->loc, "const requires initializer");
-            }
-
-            if (node->expr) { // 如果是int x; 不会进行到这里。如果是 int x = 1 + 2; 就处理1+2.
-                ExpInfo info = require_integer_type(node->expr);
-                if (inserted && node->is_const && info.type == ValueType::INT) {
-                    scopes_.back().at(node->name).value = info.constant;
-                }
-            }
-            return NEXT;
-        }
-        case StatementKind::ASSIGN: { // 如果是赋值语句，x = x + 2; 分别检查是不是给一个函数名或者常量赋值了
-            Symbol* symbol = lookup(node->name);
-
-            if (!symbol || symbol->function) {
-                error(node->loc, "invalid assignment target");
-            } else if (symbol->constant) {
-                error(node->loc, "assignment to constant");
-            }
-
-            require_integer_type(node->expr);
-            return NEXT;
-        }
-        case StatementKind::RETURN: {
-            if (return_type_ == Type::VOID) { // 应该VOID却返回了值。return_type_在check_unit里面每一个函数都改，全局的，像拨动指针
-                if (node->expr) {
-                    check_expression(node->expr);
-                    error(node->loc, "void function cannot return a value");
-                }
-            } else if (!node->expr) { // INT没有返回
-                error(node->loc, "int function must return a value");
-            } else { // INT且带着expr，必须检查这个expr是不是void（比如return一个只返回void的函数）
-                ExpInfo info = check_expression(node->expr);
-                if (info.type == ValueType::VOID) {
-                    error(node->loc, "return type mismatch");
-                }
-            }
-            return RETURN;
-        }
-        case StatementKind::BREAK:
-        case StatementKind::CONTINUE: {
-            if (!loop_depth_) { // loop_depth_也是全局的，检查当前嵌套在几层 while 里，是0则表明不在循环却continue/break
-                error(node->loc, "loop jump outside while");
+        case StatementKind::EXPR: check_expression(stmt->expr); return NEXT;
+        case StatementKind::DECL: check_decl(stmt); return NEXT;
+        case StatementKind::ASSIGN: {
+            const Symbol* symbol = lookup(stmt->name);
+            if (symbol == nullptr) {
+                error(stmt->loc, "未定义的变量: " + stmt->name);
+                check_expression(stmt->expr);
                 return NEXT;
             }
-            if (node->kind == StatementKind::BREAK) {
-                return BREAK;
+            if (symbol->kind != SymbolKind::VARIABLE) {
+                error(stmt->loc, "不能给 " + stmt->name + " 赋值, 它不是变量");
+                check_expression(stmt->expr);
+                return NEXT;
             }
-            return CONTINUE;
+            require_type(stmt->expr, symbol->type, "变量 " + stmt->name + " ");
+            return NEXT;
         }
-        case StatementKind::IF: { // 去if/else的分支block然后合并
-            ExpInfo condition = require_integer_type(node->cond);
-            int then_exits = check_statement(node->then_stmt);
-
-            int else_exits = NEXT;
-            if (node->else_stmt) {
-                else_exits = check_statement(node->else_stmt);
+        case StatementKind::RETURN: check_return(stmt); return RETURN;
+        case StatementKind::BREAK:
+        case StatementKind::CONTINUE:
+            if (loop_depth_ == 0) {
+                error(stmt->loc, "break 和 continue 只能出现在循环里");
+                return NEXT;
             }
-
-            if (condition.constant) { // 常量就不用取或了
-                if (*condition.constant) {
-                    return then_exits;
-                }
-                return else_exits;
+            return stmt->kind == StatementKind::BREAK ? BREAK : CONTINUE;
+        case StatementKind::IF: {
+            check_condition(stmt->cond);
+            // 分支不写花括号时也单独开作用域, 防止声明漏到外面.
+            scopes_.emplace_back();
+            const int then_exits = check_statement(stmt->then_stmt);
+            scopes_.pop_back();
+            if (!stmt->else_stmt) {
+                return then_exits | NEXT;
             }
-
+            scopes_.emplace_back();
+            const int else_exits = check_statement(stmt->else_stmt);
+            scopes_.pop_back();
             return then_exits | else_exits;
         }
         case StatementKind::WHILE: {
-            ExpInfo condition = require_integer_type(node->cond);
-
+            check_condition(stmt->cond);
             ++loop_depth_;
-            int body_exits = check_statement(node->body);
+            scopes_.emplace_back();
+            const int body_exits = check_statement(stmt->body);
+            scopes_.pop_back();
             --loop_depth_;
 
-            if (condition.constant && !*condition.constant) {
-                return NEXT;
-            }
-
-            int exits = body_exits & RETURN; // 循环体里 return 的路径会直接离开函数，这个出口要传出去
-            if (!condition.constant || (body_exits & BREAK)) { // 条件不是常量可能根本不进入while；有break可能从循环里面出来
+            const bool endless = stmt->cond->kind == ExpKind::NUMBER && stmt->cond->value != 0;
+            int exits = body_exits & RETURN;
+            if (!endless || (body_exits & BREAK)) {
                 exits |= NEXT;
             }
             return exits;
         }
     }
-
     return NEXT;
 }
 

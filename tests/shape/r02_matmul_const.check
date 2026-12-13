@@ -1,0 +1,4 @@
+reject
+r02_matmul_const.tt:4:17: error: 矩阵乘 @ 的内维不相等: 左 [32, 784], 右 [256, 784], 需要 784 == 256
+        print(sum(x @ w));
+                    ^

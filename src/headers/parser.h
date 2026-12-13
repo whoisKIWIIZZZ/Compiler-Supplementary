@@ -1,8 +1,7 @@
-/*  语法分析: 把 Token 序列组成 AST. 第二部分.
-    递归下降. */
+/*  语法分析: 把 Token 序列组成 AST. 由 ToyC 语法分析器扩展而来.
+    方法是递归下降, 文法除 "ID =" 与表达式语句需要向前看 2 个 Token 外都是 LL(1). */
 #pragma once
 
-#include <ostream>
 #include <string>
 #include <vector>
 
@@ -18,12 +17,9 @@ class Parser {
     /*  解析整个编译单元
 
         输入: 词法阶段产出的 Token 序列, 以 Eof 结尾, 隐含在 Parser 的状态里.
-        过程: 反复读函数定义, 直到当前 Token 是 Eof.
-          · 当前是 int 或 void 时, 调 parse_function 读一个函数定义, 追加进 functions.
-          · 否则报 Lack of function definition, 再调 sync_top 跳到下一个函数定义开头.
-          · 用 before 记下本轮起点; 一轮下来位置没前进就强推一个 Token, 避免死循环.
-          · 一个函数定义都没读到且还没报过错时, 补报一条 Lack of function definition.
-          · 收尾把当前 Token 的位置写进 end_loc, 供语义分析报缺少 main.
+        过程: 按当前 Token 分派到 const、layer、层实例、函数四种定义, 直到 Eof.
+          · 都不匹配时报错, 再调 sync_top 跳到下一个定义开头.
+          · 一轮下来位置没前进就强推一个 Token, 避免死循环.
         输出: 新建的 Unit. 有错也返回, 由调用方看 diags 决定是否使用. */
     Unit* parse_unit();
 
@@ -52,7 +48,10 @@ class Parser {
         停在 ; 时顺手把分号消费掉, 让外层能接着解析下一条语句. */
     void sync();
 
-    /*  顶层同步: 跳过 Token 直到 int、void 或 Eof, 即下一个函数定义的开头. */
+    /* 当前 Token 是不是类型关键字. dim 只能用于形参, 不算在内. */
+    bool at_type() const;
+
+    /*  顶层同步: 跳过 Token 直到类型关键字、layer、const 或 Eof. */
     void sync_top();
 
     size_t error_count() const;
@@ -62,10 +61,28 @@ class Parser {
         已经报过错就直接同步, 不重复报缺少分号. */
     void finish_statement(size_t before);
 
+    /* 读一个标识符并写出它的位置; 不是标识符时报"缺少 what", 返回空串. */
+    string parse_name(const string& what, SourceLoc& loc);
+
+    /*  解析逗号分隔的表达式列表, 到 close 之前停下, 不消费 close.
+        close 是右方括号时, 列表项还可以是未知维度 ?. */
+    vector<Expression*> parse_list(TokKind close);
+
+    /* 解析类型, 张量类型后面可以跟一个方括号形状. */
+    TypeSpec parse_type();
+
+    Layer* parse_layer();
+
+    /* 解析 param 类型 名字 [= 初始化方式]; . */
+    Weight* parse_weight();
+
+    /* 解析层实例 层名 实例名(实参); . */
+    Instance* parse_instance();
+
     /*  解析一个函数定义: 返回类型 名字 ( 形参表 ) 语句块. */
     Func* parse_function();
 
-    /*  解析形参表并把每个形参追加到 params. 形参是 int 加名字, 逗号分隔.*/
+    /*  解析形参表并把每个形参追加到 params. 形参是类型或 dim 加名字, 逗号分隔. */
     void parse_params(vector<Parameter>& params);
 
     /*  Block -> '{' Statement* '}'
@@ -83,19 +100,19 @@ class Parser {
     /*  解析 return [表达式]; . 分号紧跟 return 时返回值为空, 对应 void 函数. */
     Statement* parse_return();
 
-    /*  解析 [const] int 名字 [= 表达式]; . const 声明缺初值时报 Lack of '='. */
+    /*  解析 [const] 类型 名字 = 表达式; . 缺初值时报错. */
     Statement* parse_decl();
 
     /*  解析赋值语句 名字 = 表达式; . 调用方保证当前是标识符且下一个 Token 是 '='. */
     Statement* parse_assign();
 
     /*  解析 if ( 条件 ) 语句 [else 语句].
-        条件不能为空, 右括号紧跟左括号时报 Lack of expression.
+        条件不能为空, 右括号紧跟左括号时报缺少表达式.
         else 就近归属, 由本函数先吃 then 再吃 else 保证. */
     Statement* parse_if();
 
     /*  解析 while ( 条件 ) 语句.
-        条件不能为空, 右括号紧跟左括号时报 Lack of expression.
+        条件不能为空, 右括号紧跟左括号时报缺少表达式.
         缺左括号时只报这一条, 不再补报缺右括号, 避免同一条语句连带报出假错误;
         恢复时只吃花括号块或同步到语句边界, 不把下一条语句当成循环体. */
     Statement* parse_while();
@@ -130,49 +147,17 @@ class Parser {
 
     Expression* parse_unary();
 
-    /*  Parse Primary.
-        输入: 当前 Token, 隐含在 Parser 的状态里.
-        过程: 按当前 Token 分四种互斥情况.
-          · 整数常量: 消费它, 产出 NUMBER 节点, value 取 Token 里已算好的数值.
-          · 标识符后面跟左括号: 产出 CALL 节点, 走实参循环, 每个实参递归调 parse_expr;
-            逗号后面直接是右括号或 Eof 时报 Lack of expression 并跳出循环.
-          · 标识符后面跟其他: 产出 VARIABLE 节点.
-          · 左括号: 递归调 parse_expr, 再要一个右括号.
-          · 都不是: 报 Lack of expression.
-        输出: 表达式节点. 最后一种情况返回 nullptr, 调用方遇空就停止向上构造. */
+    /*  解析基本表达式: 常量、变量、调用、形状列表、括号表达式.
+        都不匹配时报缺少表达式并返回 nullptr, 调用方遇空就停止向上构造. */
     Expression* parse_prim();
 
     static Expression* build_binary(BinaryOp op, SourceLoc loc, Expression* lhs, Expression* rhs);
 };
 
-
-const char* unary_op_name(UnaryOp op);
-
-const char* binary_op_name(BinaryOp op);
-
-// 以下是调试dump.
-/* 把一行节点连同缩进与角色前缀写出去, depth 直接按空格数计, 子层加 2. */
-void print_dump_line(ostream& out, int depth, const string& prefix, const string& content);
-
-/* 位置统一写成 @行:列, 与报错输出一致, 行列号都从 1 起. */
-string format_dump_location(SourceLoc loc);
-
-/* Type 的调试名, 拼写与源码一致. */
-const char* type_name(Type type);
-
-/*  把表达式缩进打印出来, 每下一层深度加 2, prefix 写父节点给的角色 (left: 等).
-    expr 为空时按 <null> 占位打印. */
-void dump_expression_tree(const Expression* expr, ostream& out, int depth, const string& prefix);
-
-/*  把语句缩进打印出来, 每下一层深度加 2, prefix 写父节点给的角色 (cond: 等).
-    stmt 为空时按 <null> 占位打印. */
-void dump_statement_tree(const Statement* stmt, ostream& out, int depth, const string& prefix);
-
-
 /*  把 Token 序列组装成整棵 AST.
     tokens 是 tokenize() 的结果, 以 Eof 结尾; 报错写入 diags.
     发现语法错误时, 每个错误记一条报错, 位置取发现错误时手上那个意外 Token 的行.
     记完用 panic-mode 恢复, 同步集合为 ; } if while return, 尽量把全部错误都报出来.
-    即使有错也返回一棵可能不完整的树, 文件末尾位置填进 Unit::end_loc;
+    即使有错也返回一棵可能不完整的树;
     调用方看到 diags.has_errors() 后不得再使用这棵树. */
 Unit* parse_token_sequence(const vector<Token>& tokens, Diagnostics& diags);

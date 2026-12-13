@@ -1,0 +1,3 @@
+Tensor[B, H * D] f(dim H, dim D, Tensor[B, D * H] x) {
+    return x;
+}

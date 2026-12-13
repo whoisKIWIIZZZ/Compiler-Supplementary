@@ -1,0 +1,4 @@
+reject
+r07_channels.tt:4:16: error: conv2d 的通道数不匹配: 输入 [N, IN, H, W], 卷积核 [IN, OUT, 3, 3], 需要 IN == OUT, 反例: IN=3, OUT=2
+            return conv2d(x, w, 1, 1);
+                   ^

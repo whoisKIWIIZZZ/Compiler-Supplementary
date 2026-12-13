@@ -1,0 +1,4 @@
+Tensor[N, D] f(Tensor[N, D] a, Tensor[N, 3] b) {
+    Tensor[N, D + 3] c = concat(a, b, 1);
+    return slice(c, 1, 0, D);
+}

@@ -1,0 +1,4 @@
+reject
+r02_missing_init.tt:2:10: error: 变量声明必须带初值, 缺少 '='
+        int a;
+             ^

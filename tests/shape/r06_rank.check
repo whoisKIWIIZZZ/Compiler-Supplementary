@@ -1,0 +1,4 @@
+reject
+r06_rank.tt:2:12: error: conv2d 的输入必须是 4 维, 实际形状是 [N, 28, 28]
+        return conv2d(x, w, 1, 0);
+               ^

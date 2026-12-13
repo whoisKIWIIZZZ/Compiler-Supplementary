@@ -35,3 +35,9 @@ slides/*/*.vrb
 slides/*/*.xdv
 .DS_Store
 
+
+# ToyTensor
+.venv/
+data/
+runtime/__pycache__/
+tests/*.log
