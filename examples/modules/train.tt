@@ -1,0 +1,12 @@
+import "config.tt" as cfg;
+import "layers/linear.tt" as nn;
+from "metrics.tt" import loss;
+
+nn::Linear classifier(784, cfg::CLASSES);
+
+void main() {
+    Tensor batch = flatten(train_images(0, 32), 1);
+    Tensor cost = loss(classifier(batch), train_labels(0, 32));
+    print("loss", item(cost));
+    sgd(cost, 0.01);
+}

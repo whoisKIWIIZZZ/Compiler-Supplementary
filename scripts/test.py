@@ -12,6 +12,7 @@
     semantic    -ast 的结论与诊断                 *.check
     shape       -ast 的结论与诊断; 接受时附形状   *.check
     run         编译后用 PyTorch 运行的输出       *.out
+    extensions  多文件、值域、分支与跨过程检查
     examples    examples/ 下的程序都应被接受且没有警告, 不需要基准文件
 
 run 类的每个用例运行三次: 不优化、优化、动态检查, 三次输出必须一致.
@@ -22,12 +23,15 @@ import difflib
 import os
 import subprocess
 import sys
+import unittest
 from pathlib import Path
+
+from test_extensions import Extensions
 
 ROOT = Path(__file__).resolve().parent.parent
 COMPILER = ROOT / "build" / "ttc"
 TESTS = ROOT / "tests"
-KINDS = ["lexical", "syntax", "semantic", "shape", "run", "examples"]
+KINDS = ["lexical", "syntax", "semantic", "shape", "run", "examples", "extensions"]
 SUFFIX = {"lexical": ".token", "run": ".out"}
 
 
@@ -78,7 +82,10 @@ def check_example(path):
     if code != 0 or err:
         return err
     for flags in (["-py"], ["-py", "-opt"]):
-        compile(compile_case(path, *flags)[1], path.name, "exec")
+        code, generated, err = compile_case(path, *flags)
+        if code or err or not generated:
+            return err or "未生成 Python"
+        compile(generated, path.name, "exec")
     return ""
 
 
@@ -91,8 +98,21 @@ def main():
     log = []
     failed = 0
     for kind in kinds:
+        if kind == "extensions":
+            suite = unittest.defaultTestLoader.loadTestsFromTestCase(Extensions)
+            result = unittest.TestResult()
+            suite.run(result)
+            errors = result.errors + result.failures
+            failed += len(errors)
+            print(f"extensions: {result.testsRun - len(errors)}/{result.testsRun}")
+            for case, detail in errors:
+                print(f"FAIL {case}")
+                log.append(detail)
+            continue
         folder = ROOT / "examples" if kind == "examples" else TESTS / kind
         cases = sorted(folder.glob("*.tt"))
+        if kind == "examples":
+            cases.append(folder / "modules" / "train.tt")
         passed = 0
         for path in cases:
             if kind == "examples":

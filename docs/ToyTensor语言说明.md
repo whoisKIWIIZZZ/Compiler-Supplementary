@@ -9,23 +9,25 @@
 | 标识符 | `[A-Za-z_][A-Za-z0-9_]*` | `x`、`fc1` |
 | 整数 | `[0-9]+`，不超过 2147483647 | `28` |
 | 浮点数 | `[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?`，小数与指数至少有一个 | `0.1`、`1e-3` |
-| 字符串 | `"[^"\n]*"`，只能用于 `print` | `"loss"` |
+| 字符串 | `"[^"\n]*"`，用于导入路径或 `print` | `"loss"` |
 | 类型关键字 | | `int float void Tensor Index dim` |
 | 声明关键字 | | `const layer param` |
 | 控制关键字 | | `if else while break continue return` |
 | 运算符 | | `+ - * / % @ = == != < > <= >= && \|\| ! ?` |
-| 界符 | | `( ) { } [ ] ; ,` |
+| 界符 | | `( ) { } [ ] ; , ::` |
 
 空白、`//` 行注释和 `/* */` 块注释被跳过。识别采用最长匹配：`a>=b` 得到一个 `>=`，`a> =b` 得到 `>` 和 `=`；`1e` 读不到指数数字，退回到最后的接受位置，得到整数 `1` 和标识符 `e`。
 
 ## 2. 文法
 
 ```ebnf
-Unit      = { Const | Layer | Instance | Func } ;
+Unit      = { Import | [ "pub" ] ( Const | Layer | Instance | Func ) } ;
+Import    = "import" STRING "as" ID ";" | "from" STRING "import" ID { "," ID } ";" ;
+Ref       = ID [ "::" ID ] ;
 Const     = "const" ("int" | "float") ID "=" Expr ";" ;
 Layer     = "layer" ID "(" [ "dim" ID { "," "dim" ID } ] ")" "{" { Member } "}" ;
 Member    = "param" Type ID [ "=" ID ] ";" | Instance | Func ;
-Instance  = ID ID "(" [ Expr { "," Expr } ] ")" ";" ;
+Instance  = Ref ID "(" [ Expr { "," Expr } ] ")" ";" ;
 Func      = Type ID "(" [ Param { "," Param } ] ")" Block ;
 Param     = ( Type | "dim" ) ID ;
 Type      = "void" | "int" | "float" | ( "Tensor" | "Index" ) [ Shape ] ;
@@ -45,7 +47,7 @@ Rel       = Add { ( "<" | ">" | "<=" | ">=" | "==" | "!=" ) Add } ;
 Add       = Mul { ( "+" | "-" ) Mul } ;
 Mul       = Unary { ( "*" | "/" | "%" | "@" ) Unary } ;
 Unary     = ( "+" | "-" | "!" ) Unary | Primary ;
-Primary   = INT | FLOAT | STRING | ID | ID "(" [ Expr { "," Expr } ] ")"
+Primary   = INT | FLOAT | STRING | Ref | Ref "(" [ Expr { "," Expr } ] ")"
           | "(" Expr ")" | "[" [ Expr { "," Expr } ] "]" ;
 ```
 
@@ -53,6 +55,13 @@ Primary   = INT | FLOAT | STRING | ID | ID "(" [ Expr { "," Expr } ] ")"
 - `ID` 开头的 `Primary` 有左公因子，读完 `ID` 后看是否有左括号。
 - 语句以 `ID` 开头时要多看一个 Token，区分赋值与表达式语句。其余位置都是 LL(1)。
 - `else` 归属最近的 `if`。
+
+### 文件与模块
+
+- 命令行传入的文件是根模块。每个导入路径相对于所在文件解析；从标准输入编译时，根模块的导入相对于当前目录。只加载可达文件，按规范路径去重，禁止模块依赖成环。
+- 顶层常量、函数、层或实例前加 `pub` 才能被其他模块导入。导入名不自动转为导出名。每个文件独立解析名字，模块别名、选择性导入名和当前模块全局名不能重名。
+- `import "lib.tt" as lib;` 后用 `lib::name`。也可以写 `from "lib.tt" import A, B;`，直接使用 `A`、`B`。模块语法中的关键字按上下文识别。
+- 同一文件内的函数可以互相调用。常量和层定义仍须遵循原有声明顺序。依赖模块先于引用方初始化，共享依赖只初始化一次。
 
 ## 3. 类型
 
@@ -94,7 +103,7 @@ Linear fc(784, 10);                   // 顶层实例, fc(x) 就是调用 forwar
 - 初始化方式可以写成 `= zeros`、`= ones`、`= normal`、`= kaiming`。
 - 层里可以包含其他层的实例，只能引用前面已经定义的层。
 - `sgd(loss, lr)` 与 `adam(loss, lr)` 做一次反向传播并更新全部顶层实例的权重。`forward` 不能直接或间接调用它们。
-- 程序从 `void main()` 开始。没有 `main` 的文件只能做检查。
+- 程序从 `void main()` 开始。只有根模块可定义入口函数。没有入口的文件可以检查和生成库代码，但不能用 `scripts/run.py` 运行。
 
 ## 6. 内建函数与形状规则
 
@@ -125,6 +134,12 @@ Linear fc(784, 10);                   // 顶层实例, fc(x) 就是调用 forwar
 | `print(...)` | 输出任意个值 |
 
 窗口输出尺寸 `H' = floor((H + 2 * pad - K) / stride) + 1`。轴必须是编译期常量，负数从末尾数。
+
+### 下标与切片边界
+
+`slice(x, axis, start, end)` 取半开区间，要求 `0 <= start < end <= size(x, axis)`。`embedding` 的下标必须在 `[0, V)`，`cross_entropy` 的标签必须在 `[0, C)`。编译器显示的值域是**闭区间**，例如 MNIST 标签为 `[0, 9]`，`argmax(x, axis)` 的结果为 `[0, size(x, axis)-1]`。值域中的 `?` 表示该端点未知。
+
+区间完全合法时记为 SAFE；确定违反边界时记为 UNSAFE 并拒绝；其他情况记为 MAY_FAIL，发出警告，运行时仍由切片函数或 PyTorch 检查。
 
 ## 7. 正例与反例
 

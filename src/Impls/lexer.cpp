@@ -15,7 +15,7 @@ inline void advance(string_view s, int& p, int& l, int& c) {
     p++;
 }
 
-void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
+void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags, size_t file) {
     const int n = s.length();
     while (p < n) {
         const char ch = s[p];
@@ -34,7 +34,7 @@ void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags) {
             }
         } else if (ch == '/' && p + 1 < n && s[p + 1] == '*') {
             // 块注释: 先记下起始坐标, 未闭合时报错要用
-            const SourceLoc st = {l, c};
+            const SourceLoc st = {l, c, file};
             p += 2;
             c += 2;  // /*
             while (p < n && !(p + 1 < n && s[p] == '*' && s[p + 1] == '/')) {
@@ -230,12 +230,12 @@ string format(const string& ch) {
     return "'" + ch + "'";
 }
 
-ScanResult scan_next_token(string_view source, int p, int l, int c, Diagnostics& diags) {
+ScanResult scan_next_token(string_view source, int p, int l, int c, Diagnostics& diags, size_t file) {
     // 跳过空白与注释; 若已到末尾, 下面的 p >= n 分支会返回 Eof.
-    skipsth(source, p, l, c, diags);
+    skipsth(source, p, l, c, diags, file);
     const int n = source.length();
     const int start = p;
-    const SourceLoc sl = {l, c};
+    const SourceLoc sl = {l, c, file};
     Token tok;
     tok.loc = sl;
 
@@ -287,6 +287,11 @@ ScanResult scan_next_token(string_view source, int p, int l, int c, Diagnostics&
         return {tok, p, l, c + (p - start)};
     }
 
+    if (source.substr(p, 2) == "::") {
+        tok.kind = TokKind::Scope;
+        tok.lexeme = "::";
+        return {tok, p + 2, l, c + 2};
+    }
     // 运算符与界符: 跑 DFA, 记住最后一次接受的状态, 供最长匹配回退.
     // 只有这里需要 advance.
     int st = 0;
@@ -337,7 +342,7 @@ bool is_valid_token(TokKind k) {
     return k != TokKind::Error;
 }
 
-vector<Token> tokenize(string_view source, Diagnostics& diags) {
+vector<Token> tokenize(string_view source, Diagnostics& diags, size_t file) {
     // CRLF / CR 先统一成 LF
     string src;
     int s = source.length();
@@ -360,7 +365,7 @@ vector<Token> tokenize(string_view source, Diagnostics& diags) {
     vector<Token> t = {};
     s = source.length();
     while (pos < s) {
-        const ScanResult result = scan_next_token(source, pos, line, col, diags);
+        const ScanResult result = scan_next_token(source, pos, line, col, diags, file);
         const Token& tok = result.tok;
         pos = result.pos;
         line = result.line;
@@ -376,7 +381,7 @@ vector<Token> tokenize(string_view source, Diagnostics& diags) {
     // 循环遇到 Eof 就跳出, 补一个 Eof 收尾, 让 parser 不需要判越界.
     Token eof;
     eof.kind = TokKind::Eof;
-    eof.loc = {line, col};
+    eof.loc = {line, col, file};
     t.push_back(eof);
     return t;
 }

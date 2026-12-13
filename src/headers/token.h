@@ -28,7 +28,7 @@ enum class TokKind {
     AndAnd, OrOr, Not,                          // && || !
     Question,                                   // ? 未知维度
     // 界符
-    LParen, RParen, LBrace, RBrace, LBracket, RBracket, Semicolon, Comma,
+    LParen, RParen, LBrace, RBrace, LBracket, RBracket, Semicolon, Comma, Scope,
     // 输入结束. tokenize() 的结果总以一个 Eof 结尾, 但 -token 不输出它.
     Eof,
     // 词法错误, 只在 lexer 内部用, 不会出现在 tokenize() 的结果里.

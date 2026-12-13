@@ -18,6 +18,7 @@
 /*  分析整个模块, 把结果写进每个 Value 的 poly / shape, 诊断写进 diags.
     不能静态证明的调用会把被调函数的 entry_check 置真. */
 void check_shapes(Module* m, Diagnostics& diags);
+map<string, Poly> call_bindings(const Value* x);
 
 /* 只重新计算一个函数的抽象值, 丢弃诊断. 优化改写之后调用. */
 void refresh_shapes(Function* f);

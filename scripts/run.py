@@ -28,7 +28,7 @@ def main():
     if not COMPILER.exists():
         sys.exit("找不到 build/ttc, 请先构建: cmake -S . -B build && cmake --build build")
 
-    command = [str(COMPILER), "-py", files[0]]
+    command = [str(COMPILER), "-py", "-require-main", files[0]]
     if optimize:
         command.insert(2, "-opt")
     compiled = subprocess.run(command, stdout=subprocess.PIPE, text=True)

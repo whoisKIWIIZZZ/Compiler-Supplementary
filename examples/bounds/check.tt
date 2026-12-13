@@ -1,0 +1,17 @@
+from "lookup.tt" import lookup;
+
+// 把 <= 改成 <，末轮就不会取到 [N, N+1)。
+void rows(Tensor[N, D] x) {
+    int i = 0;
+    while (i <= N) {
+        print(slice(x, 0, i, i + 1));
+        i = i + 1;
+    }
+}
+
+// 用 ttc -analyze 检查。两个调用共享同一个函数，只有第二张表可能过小。
+void main() {
+    Index ids = argmax(randn([32, 10]), 1);
+    print(lookup(ones([10, 4]), ids));
+    print(lookup(ones([5, 4]), ids));
+}

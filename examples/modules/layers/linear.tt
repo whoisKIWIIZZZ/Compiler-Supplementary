@@ -1,0 +1,8 @@
+pub layer Linear(dim IN, dim OUT) {
+    param Tensor[IN, OUT] weight;
+    param Tensor[OUT] bias;
+
+    Tensor[B, OUT] forward(Tensor[B, IN] x) {
+        return x @ weight + bias;
+    }
+}

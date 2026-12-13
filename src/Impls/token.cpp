@@ -46,6 +46,7 @@ string_view token_spelling(TokKind k) {
         case TokKind::LBracket: return "'['";
         case TokKind::RBracket: return "']'";
         case TokKind::Semicolon: return "';'";
+        case TokKind::Scope: return "'::'";
         case TokKind::Comma: return "','";
         case TokKind::Eof: return "EOF";
         case TokKind::Error: return "ERROR";

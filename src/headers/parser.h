@@ -62,6 +62,8 @@ class Parser {
     void finish_statement(size_t before);
 
     /* 读一个标识符并写出它的位置; 不是标识符时报"缺少 what", 返回空串. */
+    Import parse_import();
+    string parse_ref(const string& what, SourceLoc& loc);
     string parse_name(const string& what, SourceLoc& loc);
 
     /*  解析逗号分隔的表达式列表, 到 close 之前停下, 不消费 close.

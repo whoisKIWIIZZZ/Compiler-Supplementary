@@ -11,6 +11,18 @@
 struct SourceLoc {
     int line = 1;
     int column = 1;
+    size_t file = 0;
+};
+
+struct SourceFile {
+    std::string name, text;
+};
+
+struct SourceManager {
+    std::vector<SourceFile> files;
+    std::string symbol_prefix;  // 多文件 IR 的内部前缀, 输出诊断时还原模块名
+    std::string location(SourceLoc loc) const;
+    std::string display(std::string text) const;
 };
 
 enum class Severity { ERROR, WARNING };
@@ -32,12 +44,13 @@ class Diagnostics {
     void report_warning(SourceLoc loc, std::string message);
 
     bool has_errors() const;
+    bool empty() const { return diags_.empty(); }
 
     std::size_t error_count() const;
 
     /*  按位置排序输出, 每条诊断先写 文件:行:列: 级别: 信息, 再附源码行与 ^ 标记.
-        source 是完整源文本, name 是显示用的文件名. */
-    void print_report(std::ostream& err, std::string_view source, const std::string& name) const;
+        按 file 索引取回对应源码. */
+    void print_report(std::ostream& err, const SourceManager& sources) const;
 
   private:
     std::vector<Diagnostic> diags_;

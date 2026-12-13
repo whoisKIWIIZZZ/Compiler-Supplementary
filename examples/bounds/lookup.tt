@@ -1,0 +1,4 @@
+// V 由每次调用的表长决定，ids 的范围来自调用方。
+pub Tensor[B, D] lookup(Tensor[V, D] table, Index[B] ids) {
+    return embedding(table, ids);
+}

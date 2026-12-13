@@ -528,17 +528,9 @@ Shape ShapeChecker::infer_assert(Value* x) {
     return result;
 }
 
-/*  按签名检查一次调用
-
-    过程:
-      · 先绑定显式维度: 层的维度取实例的实参, dim 形参取对应的 int 实参.
-      · 再扫一遍张量形参, 标注里单独出现的隐式维度绑定到实参对应维.
-      · 把绑定代入每个形参的标注, 与实参逐维比较.
-      · 把绑定代入返回值的标注, 得到结果形状.
-    有任何一处无法判断时, 置被调函数的 entry_check, 让它在入口做运行时检查. */
-Fact ShapeChecker::infer_call(Value* x) {
+// 形状与值域分析共享同一套调用点维度绑定规则.
+map<string, Poly> call_bindings(const Value* x) {
     Function* callee = x->callee;
-    const string name = x->instance ? x->instance->name : callee->name;
     map<string, Poly> bindings;
     if (x->instance != nullptr) {
         for (size_t i = 0; i < x->instance->args.size(); ++i) {
@@ -548,26 +540,13 @@ Fact ShapeChecker::infer_call(Value* x) {
     for (size_t i = 0; i < x->ops.size(); ++i) {
         if (callee->dim_args[i]) {
             bindings[callee->args[i]->hint] = x->ops[i]->poly;
-            require_positive(x->ops[i]->poly, x->loc, "维度实参 " + callee->args[i]->hint + " ");
         }
     }
 
-    bool comparable = true;
     for (size_t i = 0; i < x->ops.size(); ++i) {
         const Shape& actual = x->ops[i]->shape;
         const Signature& formal = callee->arg_shapes[i];
-        if (!formal.shaped) {
-            continue;
-        }
-        if (actual.known && actual.dims.size() != formal.dims.size()) {
-            const string want = format_shape(make_shape(formal.dims));
-            fail(x->loc, "调用 " + name + " 时实参 " + callee->args[i]->hint +
-                             " 的维数不对: 实际 " + format_shape(actual) + ", 形参 " + want);
-            comparable = false;
-        }
-        if (!actual.known || !comparable) {
-            continue;
-        }
+        if (!formal.shaped || !actual.known || actual.dims.size() != formal.dims.size()) continue;
         for (size_t k = 0; k < formal.dims.size(); ++k) {
             for (const string& dim : callee->implicit_dims) {
                 if (formal.dims[k] == make_symbol(dim) && bindings.count(dim) == 0) {
@@ -579,6 +558,36 @@ Fact ShapeChecker::infer_call(Value* x) {
     // 没有绑定上的隐式维度来自秩未知的实参.
     for (const string& dim : callee->implicit_dims) {
         bindings.insert({dim, unknown_poly()});
+    }
+
+    return bindings;
+}
+
+/*  按签名检查一次调用
+
+    过程:
+      · 先绑定显式维度: 层的维度取实例的实参, dim 形参取对应的 int 实参.
+      · 再扫一遍张量形参, 标注里单独出现的隐式维度绑定到实参对应维.
+      · 把绑定代入每个形参的标注, 与实参逐维比较.
+      · 把绑定代入返回值的标注, 得到结果形状.
+    有任何一处无法判断时, 置被调函数的 entry_check, 让它在入口做运行时检查. */
+Fact ShapeChecker::infer_call(Value* x) {
+    Function* callee = x->callee;
+    const string name = x->instance ? x->instance->name : callee->name;
+    auto bindings = call_bindings(x);
+    bool comparable = true;
+    for (size_t i = 0; i < x->ops.size(); ++i) {
+        if (callee->dim_args[i]) {
+            require_positive(x->ops[i]->poly, x->loc, "维度实参 " + callee->args[i]->hint + " ");
+        }
+        const Shape& actual = x->ops[i]->shape;
+        const Signature& formal = callee->arg_shapes[i];
+        if (formal.shaped && actual.known && actual.dims.size() != formal.dims.size()) {
+            const string want = format_shape(make_shape(formal.dims));
+            fail(x->loc, "调用 " + name + " 时实参 " + callee->args[i]->hint +
+                             " 的维数不对: 实际 " + format_shape(actual) + ", 形参 " + want);
+            comparable = false;
+        }
     }
 
     for (size_t i = 0; comparable && i < x->ops.size(); ++i) {
@@ -835,12 +844,7 @@ Shape ShapeChecker::infer_slice(const Value* x) {
 
     const Poly& start = x->ops[2]->poly;
     const Poly& end = x->ops[3]->poly;
-    const string range = "[" + format_poly(start) + ", " + format_poly(end) + ")";
-    const string message =
-        "slice 的范围 " + range + " 超出 [0, " + format_poly(shape.dims[axis]) + ") 或为空";
-    require_range(start, x->loc, message);
-    require_range(end - start - make_poly(1), x->loc, message);
-    require_range(shape.dims[axis] - end, x->loc, message);
+    // 上下界统一交给值域分析检查, 避免在处理分支约束前误报.
     shape.dims[axis] = end - start;
     return shape;
 }
@@ -902,7 +906,7 @@ Shape ShapeChecker::infer_window(const Value* x) {
     return make_shape({input.dims[0], channels, out_height, out_width});
 }
 
-/* embedding(表[V, D], 下标[...]) 得到 [..., D]. 下标是否小于 V 取决于数据, 不在检查范围内. */
+/* embedding(表[V, D], 下标[...]) 得到 [..., D]. 下标由值域分析检查. */
 Shape ShapeChecker::infer_embedding(const Value* x) {
     const Shape& table = x->ops[0]->shape;
     Shape result = x->ops[1]->shape;

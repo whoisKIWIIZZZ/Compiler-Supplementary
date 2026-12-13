@@ -39,7 +39,7 @@ inline void advance(string_view s, int& p, int& l, int& c);
           位置取注释起点.
       · 其他字符: 返回, 它就是下一个 Token 的首字符.
     输出: 无返回值. 出口时 p, l, c 指向下一个 Token 的首字符, 或文件末尾. */
-void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags);
+void skipsth(string_view s, int& p, int& l, int& c, Diagnostics& diags, size_t file = 0);
 
 /*  扫一个标识符或关键字, 从 p 起吃掉 [A-Za-z0-9_] 的最长前缀.
     p 与 c 就地前进, 返回吃到的源文本; 首字符是字母或下划线由调用方保证. */
@@ -109,7 +109,7 @@ int step_dfa_transition(int st, char ch);
       · tok: 扫出的 Token. 种类为 Eof、标识符、关键字、常量、运算符、界符之一;
         非法字符时种类为 Error, 同时往 diags 写一条报错, 由调用方过滤.
       · p, l, c: 下一个 Token 的起点, 调用方写回后继续扫描. */
-ScanResult scan_next_token(string_view source, int p, int l, int c, Diagnostics& diags);
+ScanResult scan_next_token(string_view source, int p, int l, int c, Diagnostics& diags, size_t file = 0);
 
 /*  Error 是词法报错的占位, 不是真正的 Token, 不进 tokenize() 的结果. */
 bool is_valid_token(TokKind k);
@@ -126,4 +126,4 @@ bool is_valid_token(TokKind k);
         · 只有种类合法的 Token 才追加进结果, Error 只留下报错.
       · 补一个 Eof 收尾, 让 parser 不必判断是否越界.
     输出: Token 序列, 最后一个元素是 Eof. 词法错误不产生 Token, 只记报错. */
-vector<Token> tokenize(string_view source, Diagnostics& diags);
+vector<Token> tokenize(string_view source, Diagnostics& diags, size_t file = 0);

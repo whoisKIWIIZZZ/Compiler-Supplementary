@@ -1,0 +1,8 @@
+from "../../examples/bounds/lookup.tt" import lookup;
+import "../../examples/modules/config.tt" as cfg;
+
+void main() {
+    Index ids = argmax(ones([3, cfg::CLASSES]), 1);
+    Tensor table = ones([cfg::CLASSES, 2]);
+    print(item(sum(lookup(table, ids))));
+}

@@ -1,11 +1,11 @@
 /*
     对应文法:
-      Unit      -> (Const | Layer | Instance | Func)+
+      Unit      -> (Import | [pub] (Const | Layer | Instance | Func))*
       Const     -> 'const' ('int'|'float') ID '=' Expr ';'
       Layer     -> 'layer' ID '(' [DimParam (',' DimParam)*] ')' '{' Member* '}'
       DimParam  -> 'dim' ID
       Member    -> 'param' Type ID ['=' ID] ';' | Instance | Func
-      Instance  -> ID ID '(' [Expr (',' Expr)*] ')' ';'
+      Instance  -> [ID ::] ID ID '(' [Expr (',' Expr)*] ')' ';'
       Func      -> Type ID '(' [Param (',' Param)*] ')' Block
       Param     -> (Type | 'dim') ID
       Type      -> 'void' | 'int' | 'float' | ('Tensor'|'Index') [Shape]
@@ -26,6 +26,7 @@
 #pragma once
 
 #include <ostream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -171,8 +172,16 @@ struct Layer {
     vector<Func*> methods;  // 语义分析保证恰好一个, 名为 forward
 };
 
-/* 整个源文件. 层与实例按源码顺序, 只能引用前面已经定义的层, 因此不会成环. */
+struct Import {
+    SourceLoc loc;
+    string path, alias;
+    vector<string> names;
+};
+
+/* 单文件语法树, 或名字解析后按依赖顺序合并的整个程序. */
 struct Unit {
+    vector<Import> imports;
+    set<string> exports;
     vector<Statement*> consts;
     vector<Layer*> layers;
     vector<Instance*> instances;

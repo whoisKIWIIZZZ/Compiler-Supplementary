@@ -105,18 +105,67 @@ void Parser::finish_statement(size_t before) {
 }
 
 /*=====================解析语句====================*/
+// import/from/pub 是上下文关键字, 不占用已有程序的普通标识符.
+Import Parser::parse_import() {
+    Import imp;
+    const Token& start = consume();
+    imp.loc = start.loc;
+    string raw = consume().lexeme;
+    imp.path = raw.substr(1, raw.size() - 2);
+    bool selective = start.lexeme == "from";
+    string word = selective ? "import" : "as";
+    if (cur().lexeme != word) {
+        error("缺少 " + word);
+        sync_top();
+        return imp;
+    }
+    consume();
+    SourceLoc loc;
+    if (selective) {
+        do {
+            imp.names.push_back(parse_name("导入名", loc));
+        } while (match(TokKind::Comma));
+    } else {
+        imp.alias = parse_name("模块别名", loc);
+    }
+    expect(TokKind::Semicolon, "导入语句缺少 ';'");
+    return imp;
+}
+
+string Parser::parse_ref(const string& what, SourceLoc& loc) {
+    string name = parse_name(what, loc);
+    if (match(TokKind::Scope)) {
+        SourceLoc member;
+        name += "::" + parse_name("模块成员名", member);
+    }
+    return name;
+}
+
 Unit* Parser::parse_unit() {
     auto* unit = new Unit;
     while (!kind(TokKind::Eof)) {
         size_t before = pos;
+        if ((cur().lexeme == "import" || cur().lexeme == "from") &&
+            peek(1).kind == TokKind::StringConst) {
+            unit->imports.push_back(parse_import());
+            continue;
+        }
+        bool publish = cur().lexeme == "pub" &&
+            peek(1).kind != TokKind::Scope &&
+            !(peek(1).kind == TokKind::Ident && peek(2).kind == TokKind::LParen);
+        if (publish) consume();
         if (kind(TokKind::KwConst)) {
             unit->consts.push_back(parse_decl());
+            if (publish) unit->exports.insert(unit->consts.back()->name);
         } else if (kind(TokKind::KwLayer)) {
             unit->layers.push_back(parse_layer());
+            if (publish) unit->exports.insert(unit->layers.back()->name);
         } else if (kind(TokKind::Ident)) {
             unit->instances.push_back(parse_instance());
+            if (publish) unit->exports.insert(unit->instances.back()->name);
         } else if (at_type()) {
             unit->funcs.push_back(parse_function());
+            if (publish) unit->exports.insert(unit->funcs.back()->name);
         } else if (kind(TokKind::KwParam)) {
             error("param 只能写在 layer 里");
             parse_weight();
@@ -241,7 +290,7 @@ Weight* Parser::parse_weight() {
 Instance* Parser::parse_instance() {
     size_t before = error_count();
     auto* inst = new Instance;
-    inst->layer = parse_name("层的名字", inst->layer_loc);
+    inst->layer = parse_ref("层的名字", inst->layer_loc);
     inst->name = parse_name("实例的名字", inst->loc);
     if (expect(TokKind::LParen, "缺少 '('")) {
         inst->args = parse_list(TokKind::RParen);
@@ -621,18 +670,19 @@ Expression* Parser::parse_prim() {
     }
 
     if (kind(TokKind::Ident)) {
-        const Token& name = consume();
+        SourceLoc at;
+        string ref = parse_ref("标识符", at);
         // 左公因子 ID: 后面跟左括号是调用, 否则是变量.
         if (match(TokKind::LParen)) {
-            auto* expr = create_expression_node(ExpKind::CALL, name.loc);
-            expr->name = name.lexeme;
+            auto* expr = create_expression_node(ExpKind::CALL, at);
+            expr->name = ref;
             expr->args = parse_list(TokKind::RParen);
             expect(TokKind::RParen, "缺少 ')'");
             return expr;
         }
 
-        auto* expr = create_expression_node(ExpKind::VARIABLE, name.loc);
-        expr->name = name.lexeme;
+        auto* expr = create_expression_node(ExpKind::VARIABLE, at);
+        expr->name = ref;
         return expr;
     }
 

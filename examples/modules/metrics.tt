@@ -1,0 +1,5 @@
+from "config.tt" import CLASSES;
+
+pub Tensor[] loss(Tensor[B, CLASSES] logits, Index[B] labels) {
+    return cross_entropy(logits, labels);
+}

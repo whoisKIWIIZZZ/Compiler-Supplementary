@@ -208,7 +208,11 @@ bool is_pure(const Value* x) {
         case Opcode::WEIGHT:
         case Opcode::DIM:
         case Opcode::PHI: return true;
-        case Opcode::BUILTIN: return x->builtin->pure;
+        case Opcode::BUILTIN:
+            // 未证明安全的下标、切片可能在运行时抛错, 即使返回值未使用也要保留.
+            if (x->builtin->id == BuiltinId::SLICE || x->builtin->id == BuiltinId::EMBEDDING ||
+                x->builtin->id == BuiltinId::CROSS_ENTROPY) return false;
+            return x->builtin->pure;
         default: return false;
     }
 }
