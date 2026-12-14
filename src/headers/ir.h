@@ -144,6 +144,7 @@ struct WeightInfo {
     string init;
     SourceLoc loc;
     vector<Poly> dims;
+    string scale;  // 初始化尺度的 Python 表达式, 建层时求值一次, 空串表示用默认值
 };
 
 struct InstanceInfo {

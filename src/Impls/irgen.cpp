@@ -5,6 +5,7 @@
 
 #include "headers/ir_util.h"
 #include "headers/mem2reg.h"
+#include "headers/pygen.h"
 using namespace std;
 
 /* 一个名字在 IR 里对应的东西. 各字段按名字的种类使用, 其余为空. */
@@ -43,6 +44,7 @@ class IRGenerator {
     Slot* lookup(const string& name);
     Poly lower_poly(const Expression* expr);
     vector<Poly> lower_polys(const vector<Expression*>& dims);
+    string scale_text(const Expression* expr);
     Function* create_function(const Func* fn, const string& name);
     InstanceInfo* create_instance(const Instance* inst);
     void lower_layer(const Layer* layer);
@@ -138,6 +140,32 @@ vector<Poly> IRGenerator::lower_polys(const vector<Expression*>& dims) {
     return polys;
 }
 
+/* 初始化尺度写成 Python 表达式. 语义分析保证只会遇到这里列出的节点. */
+string IRGenerator::scale_text(const Expression* expr) {
+    switch (expr->kind) {
+        case ExpKind::NUMBER: return to_string(expr->value);
+        case ExpKind::VARIABLE: {
+            const Slot* slot = lookup(expr->name);
+            if (slot != nullptr && slot->constant != nullptr) {
+                return scale_text(slot->constant);
+            }
+            return mangle_name(expr->name);
+        }
+        case ExpKind::UNARY:
+            return string(expr->unary_op == UnaryOp::MINUS ? "(-" : "(+") + scale_text(expr->lhs) +
+                   ")";
+        case ExpKind::BINARY: {
+            string op = binary_name(expr->binary_op);
+            if (expr->binary_op == BinaryOp::DIV && expr->type == Type::INT) {
+                op = "//";
+            }
+            return "(" + scale_text(expr->lhs) + " " + op + " " + scale_text(expr->rhs) + ")";
+        }
+        case ExpKind::CALL: return "math.sqrt(" + scale_text(expr->args[0]) + ")";
+        default: return expr->name;
+    }
+}
+
 /* 建函数对象并填好签名, 函数体留到 lower_function 再生成, 这样函数可以先用后定义. */
 Function* IRGenerator::create_function(const Func* fn, const string& name) {
     Function* f = new Function;
@@ -218,7 +246,9 @@ void IRGenerator::lower_layer(const Layer* layer) {
         if (init.empty()) {
             init = weight->spec.dims.size() <= 1 ? "zeros" : "kaiming";
         }
-        info->weights.push_back({weight->name, init, weight->loc, lower_polys(weight->spec.dims)});
+        const string scale = weight->scale ? scale_text(weight->scale) : "";
+        info->weights.push_back(
+            {weight->name, init, weight->loc, lower_polys(weight->spec.dims), scale});
 
         Slot slot;
         slot.weight = &info->weights.back();

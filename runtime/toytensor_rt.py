@@ -60,17 +60,19 @@ def parse_options():
 # ---------------------------------------------------------------- 权重与创建
 
 
-def weight(dims, init):
+def weight(dims, init, scale=0.02):
     """按初始化方式建一个可训练权重.
 
-    二维权重约定写成 [输入, 输出], 与 x @ w 对应; 四维权重是 [输出, 输入, 高, 宽].
+    scale 是 normal 的标准差或 uniform 的半宽. 二维权重约定写成 [输入, 输出], 与 x @ w 对应; 四维权重是 [输出, 输入, 高, 宽].
     """
     if init == "zeros":
         data = torch.zeros(dims)
     elif init == "ones":
         data = torch.ones(dims)
     elif init == "normal":
-        data = torch.randn(dims) * 0.02
+        data = torch.randn(dims) * scale
+    elif init == "uniform":
+        data = (torch.rand(dims) * 2 - 1) * scale
     else:
         fan_in = dims[0] if len(dims) <= 2 else math.prod(dims[1:])
         data = torch.randn(dims) * math.sqrt(2.0 / fan_in)
@@ -101,6 +103,15 @@ def conv2d(x, kernel, stride, padding):
 
 def layer_norm(x):
     return F.layer_norm(x, x.shape[-1:])
+
+
+def resize(x, height, width):
+    return F.interpolate(x, size=(height, width), mode="bilinear", align_corners=False)
+
+
+def take_rows(x, index):
+    """每个批次各取自己的若干行: x[B, V, D], index[B, S] -> [B, S, D]."""
+    return x.gather(1, index.unsqueeze(-1).expand(-1, -1, x.shape[2]))
 
 
 def slice(x, axis, start, end):
@@ -138,6 +149,15 @@ def gradients(loss):
             if param.grad is not None:
                 yield param, param.grad
                 param.grad = None
+
+
+def unit_grad(x):
+    """前向原样返回, 反向把流回 x 的总梯度缩放到单位长度."""
+    if not x.requires_grad:
+        return x
+    x = x.view_as(x)
+    x.register_hook(lambda grad: grad / (grad.norm() + 1e-8))
+    return x
 
 
 def sgd(loss, lr):
@@ -206,6 +226,38 @@ def images(split, start, count):
 
 def labels(split, start, count):
     return take(load(split)[1], start, count)
+
+
+# ---------------------------------------------------------------- 张量与权重文件
+
+
+def read_tensor(name, dims):
+    """读数据目录下的 name.pt 并检查形状. 读过的留在内存里, 可以在循环里反复调用."""
+    key = ("file", name)
+    if key not in cache:
+        cache[key] = torch.load(root / f"{name}.pt", map_location=device, weights_only=True).float()
+    return check(cache[key], dims, f"load {name}")
+
+
+def write_file(name, data):
+    path = root / f"{name}.pt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(data, path)
+
+
+def write_tensor(name, x):
+    cache.pop(("file", name), None)
+    write_file(name, x.detach().cpu().clone())
+
+
+def save_weights(name):
+    write_file(name, [model.state_dict() for model in models])
+
+
+def load_weights(name):
+    states = torch.load(root / f"{name}.pt", map_location=device, weights_only=True)
+    for model, state in zip(models, states, strict=True):
+        model.load_state_dict(state)
 
 
 # ---------------------------------------------------------------- 输出

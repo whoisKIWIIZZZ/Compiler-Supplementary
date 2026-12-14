@@ -73,6 +73,9 @@ class ShapeChecker {
     Shape infer_embedding(const Value* x);
     Shape infer_entropy(const Value* x);
     Shape infer_create(const Value* x);
+    Shape infer_take(const Value* x);
+    Shape infer_replace(const Value* x);
+    Shape infer_resize(const Value* x);
     Poly window_size(const Value* x, const Poly& input, const Poly& kernel, const Poly& stride,
                      const Poly& padding);
 
@@ -669,7 +672,11 @@ Fact ShapeChecker::infer_builtin(const Value* x) {
         case BuiltinId::EQUAL:
             fact.shape = infer_broadcast(x, x->ops[0]->shape, x->ops[1]->shape, "equal ");
             break;
+        case BuiltinId::TAKE: fact.shape = infer_take(x); break;
+        case BuiltinId::REPLACE: fact.shape = infer_replace(x); break;
+        case BuiltinId::RESIZE: fact.shape = infer_resize(x); break;
         case BuiltinId::CREATE:
+        case BuiltinId::LOAD:
         case BuiltinId::IMAGES:
         case BuiltinId::LABELS: fact.shape = infer_create(x); break;
         case BuiltinId::SIZE: {
@@ -687,6 +694,9 @@ Fact ShapeChecker::infer_builtin(const Value* x) {
             break;
         }
         case BuiltinId::SCALAR:
+        case BuiltinId::RANDINT:
+        case BuiltinId::RESTORE:
+        case BuiltinId::OUTPUT:
         case BuiltinId::PRINT: break;
     }
     return fact;
@@ -846,6 +856,17 @@ Shape ShapeChecker::infer_slice(const Value* x) {
     const Poly& end = x->ops[3]->poly;
     // 上下界统一交给值域分析检查, 避免在处理分支约束前误报.
     shape.dims[axis] = end - start;
+
+    // 起点的值未知但终点写成 起点 + k 时, 宽度仍然恰好是 k, 例如随机位置的裁剪.
+    const Value* first = x->ops[2];
+    const Value* last = x->ops[3];
+    if (shape.dims[axis].unknown && last->kind == ValueKind::INST && last->op == Opcode::ADD) {
+        if (last->ops[0] == first) {
+            shape.dims[axis] = last->ops[1]->poly;
+        } else if (last->ops[1] == first) {
+            shape.dims[axis] = last->ops[0]->poly;
+        }
+    }
     return shape;
 }
 
@@ -919,6 +940,62 @@ Shape ShapeChecker::infer_embedding(const Value* x) {
     return result;
 }
 
+/* take_rows(x[B, V, D], 下标[B, S]): 每个批次各取自己的 S 行, 得到 [B, S, D]. */
+Shape ShapeChecker::infer_take(const Value* x) {
+    const Shape& rows = x->ops[0]->shape;
+    const Shape& index = x->ops[1]->shape;
+    const bool ranked = require_rank(x, rows, 3, "take_rows 的数据");
+    if (!require_rank(x, index, 2, "take_rows 的下标") || !ranked) {
+        return unknown_shape(rows.known || rows.quiet);
+    }
+    const string message =
+        "take_rows 的批大小不同: 数据 " + format_shape(rows) + ", 下标 " + format_shape(index);
+    if (!require_equal(rows.dims[0], index.dims[0], x->loc, message)) {
+        return unknown_shape(true);
+    }
+    return make_shape({rows.dims[0], index.dims[1], rows.dims[2]});
+}
+
+/* replace_rows(表[V, ...], 下标[N], 新行[N, ...]): 返回换掉这些行之后的新表, 原表不变. */
+Shape ShapeChecker::infer_replace(const Value* x) {
+    const Shape& table = x->ops[0]->shape;
+    const Shape& index = x->ops[1]->shape;
+    const Shape& rows = x->ops[2]->shape;
+    if (!require_rank(x, index, 1, "replace_rows 的下标") || !table.known) {
+        return table;
+    }
+    if (table.dims.empty()) {
+        fail(x->loc, "replace_rows 的表至少要有 1 维");
+        return unknown_shape(true);
+    }
+    if (!require_rank(x, rows, table.dims.size(), "replace_rows 的新行")) {
+        return table;
+    }
+
+    const string message = "replace_rows 的新行与表不匹配: 表 " + format_shape(table) + ", 下标 " +
+                           format_shape(index) + ", 新行 " + format_shape(rows);
+    for (size_t i = 0; i < table.dims.size(); ++i) {
+        const Poly& want = i == 0 ? index.dims[0] : table.dims[i];
+        if (!require_equal(rows.dims[i], want, x->loc, message)) {
+            break;
+        }
+    }
+    return table;
+}
+
+/* resize(x[N, C, H, W], H2, W2): 双线性缩放到 [N, C, H2, W2]. */
+Shape ShapeChecker::infer_resize(const Value* x) {
+    Shape shape = x->ops[0]->shape;
+    if (!require_rank(x, shape, 4, "resize 的输入")) {
+        return unknown_shape(shape.known || shape.quiet);
+    }
+    for (int i = 1; i <= 2; ++i) {
+        require_positive(x->ops[i]->poly, x->loc, "resize 的目标大小");
+        shape.dims[i + 1] = x->ops[i]->poly;
+    }
+    return shape;
+}
+
 /* cross_entropy(得分[N, C], 标签[N]) 得到标量. */
 Shape ShapeChecker::infer_entropy(const Value* x) {
     const Shape& scores = x->ops[0]->shape;
@@ -935,9 +1012,10 @@ Shape ShapeChecker::infer_entropy(const Value* x) {
 /* 由实参直接给出形状的算子. 数据集读取的第二个实参是样本数. */
 Shape ShapeChecker::infer_create(const Value* x) {
     vector<Poly> dims;
-    if (x->builtin->id == BuiltinId::CREATE) {
-        for (const Value* op : x->ops) {
-            dims.push_back(op->poly);
+    if (x->builtin->id == BuiltinId::CREATE || x->builtin->id == BuiltinId::LOAD) {
+        // load 的第一个操作数是文件名.
+        for (size_t i = x->builtin->id == BuiltinId::LOAD; i < x->ops.size(); ++i) {
+            dims.push_back(x->ops[i]->poly);
         }
     } else {
         dims.push_back(x->ops[1]->poly);

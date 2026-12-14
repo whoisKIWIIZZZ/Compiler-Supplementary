@@ -150,7 +150,8 @@ struct Func {
 struct Weight {
     TypeSpec spec;
     string name;
-    string init;  // 初始化方式, 空串表示按秩取默认值
+    string init;                  // 初始化方式, 空串表示按秩取默认值
+    Expression* scale = nullptr;  // normal 的标准差或 uniform 的半宽, 可以不写
     SourceLoc loc;
 };
 

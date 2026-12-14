@@ -1,0 +1,43 @@
+// 按下标取行与替换行, 排序, 缩放, 梯度归一化与带尺度的初始化.
+const float WIDE = 0.5;
+
+layer Scale(dim N) {
+    param Tensor[N] w = ones;
+    param Tensor[N, 2 * N] small = uniform(WIDE / sqrt(N));
+    param Tensor[N, N] tight = normal(1.0 / (N * 1000));
+
+    Tensor[] forward(Tensor[N] x) {
+        Tensor bound = max(flatten(abs(small), 0), 0);
+        print("bounded", item(sum(positive(bound - 0.25))), item(max(flatten(tight, 0), 0)) < 0.1);
+        return sum(unit_grad(w) * x);
+    }
+}
+
+Scale net(4);
+
+Tensor[B, K] pick(dim K, Tensor[B, N] x) {
+    int start = randint(0, N - K + 1);
+    return slice(x, 1, start, start + K);
+}
+
+void main() {
+    Tensor line = arange(6);
+    Tensor table = reshape(line, [3, 2]);
+    Index order = argsort(-line, 0);
+    print(order, max(table, 0));
+
+    Index first = slice(argsort(reshape(0.0 - line, [2, 3]), 1), 1, 0, 2);
+    print(take_rows(reshape(line, [2, 3, 1]), first));
+
+    Tensor changed = replace_rows(table, slice(argsort(slice(line, 0, 0, 3), 0), 0, 1, 2), ones([1, 2]));
+    print(table, changed);
+
+    print(resize(reshape(table, [1, 1, 3, 2]), 3, 4));
+    print(sin(zeros([1])), cos(zeros([1])), positive(line - 2.5), size(pick(3, rand([2, 5])), 1));
+
+    // 梯度是 (3, 4, 0, 0), 归一化后长度为 1, 所以权重变成 1 - (0.6, 0.8, 0, 0).
+    Tensor x = concat(concat(ones([1]) * 3.0, ones([1]) * 4.0, 0), zeros([2]), 0);
+    sgd(net(x), 1.0);
+    print(net(ones([4])));
+    adam_reset();
+}

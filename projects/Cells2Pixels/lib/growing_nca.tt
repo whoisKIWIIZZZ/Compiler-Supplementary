@@ -1,0 +1,35 @@
+/*  带生死判断的神经元胞自动机, 对应原仓库 models/nca2d.py 的 GrowingNCA.
+    前 4 个通道是 RGBA, 其余通道是细胞的隐藏状态. */
+from "nca.tt" import perception_filters, update;
+
+/* 3x3 邻域里有一个细胞的 alpha (第 4 个通道) 大于 0.1 就算活着. */
+pub Tensor[B, 1, H, W] living_mask(Tensor[B, C, H, W] s) {
+    Tensor alpha = slice(s, 1, 3, 4);
+    Tensor bar = zeros([B, 1, 1, W]);
+    Tensor tall = concat(concat(bar, alpha, 2), bar, 2);
+    Tensor side = zeros([B, 1, H + 2, 1]);
+    Tensor padded = concat(concat(side, tall, 3), side, 3);
+    return positive(max_pool2d(padded, 3, 1) - 0.1);
+}
+
+/* 多了生死判断: 更新前后都活着的细胞才保留状态. */
+pub layer GrowingNca(dim C, dim F) {
+    param Tensor[F, C * 4, 1, 1] expand = normal(0.2 * sqrt(2.0 / (C * 4 + F)));
+    param Tensor[F] bias = uniform(1.0 / sqrt(C * 4));
+    param Tensor[C, F, 1, 1] project = zeros;
+
+    Tensor[B, C, H, W] forward(Tensor[B, C, H, W] s, int steps) {
+        Tensor filters = perception_filters();
+        Tensor w1 = unit_grad(expand);
+        Tensor b1 = unit_grad(bias);
+        Tensor w2 = unit_grad(project);
+        int i = 0;
+        while (i < steps) {
+            Tensor before = living_mask(s);
+            Tensor next = update(s, filters, w1, b1, w2);
+            s = next * before * living_mask(next);
+            i = i + 1;
+        }
+        return s;
+    }
+}

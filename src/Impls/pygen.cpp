@@ -530,7 +530,8 @@ void PythonWriter::write_layer(const LayerInfo* layer) {
             dims.push_back(dim_text(dim));
         }
         write_line("self." + mangle_name(weight.name) + " = rt.weight([" + join_text(dims) +
-                   "], \"" + weight.init + "\")");
+                   "], \"" + weight.init + "\"" +
+                   (weight.scale.empty() ? "" : ", " + weight.scale) + ")");
     }
     for (const InstanceInfo* inst : layer->instances) {
         vector<string> args;

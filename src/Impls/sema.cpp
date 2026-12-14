@@ -46,6 +46,7 @@ class SemaChecker {
     void declare(const string& name, SourceLoc loc, Symbol symbol);
 
     void check_layer(Layer* layer);
+    void check_scale(const Expression* expr);
     void check_instance(Instance* inst);
     void check_function(Func* fn);
     void collect_implicit(Func* fn);
@@ -93,6 +94,7 @@ bool accepts(char want, Type have) {
         case 'A': return is_tensor(have) || have == Type::ERROR;
         case 'i': return convertible(have, Type::INT);
         case 'f': return convertible(have, Type::FLOAT);
+        case 's': return have == Type::STRING || have == Type::ERROR;
         case 'S': return have == Type::SHAPE || have == Type::ERROR;
         default: return false;
     }
@@ -193,7 +195,7 @@ void SemaChecker::check_layer(Layer* layer) {
         declare(dim.name, dim.loc, {SymbolKind::DIMENSION, Type::INT});
     }
 
-    static const set<string> inits = {"", "zeros", "ones", "normal", "kaiming"};
+    static const set<string> inits = {"", "zeros", "ones", "normal", "kaiming", "uniform"};
     for (Weight* weight : layer->weights) {
         if (weight->spec.kind != Type::TENSOR || !weight->spec.shaped) {
             error(weight->spec.loc, "权重必须写成带形状的 Tensor");
@@ -205,8 +207,17 @@ void SemaChecker::check_layer(Layer* layer) {
             }
         }
         if (inits.count(weight->init) == 0) {
-            error(weight->loc,
-                  "未知的初始化方式 " + weight->init + ", 可用 zeros / ones / normal / kaiming");
+            error(weight->loc, "未知的初始化方式 " + weight->init +
+                                   ", 可用 zeros / ones / normal / kaiming / uniform");
+        }
+        if (weight->scale != nullptr) {
+            if (weight->init != "normal" && weight->init != "uniform") {
+                error(weight->loc, "只有 normal 和 uniform 可以写尺度");
+            }
+            require_type(weight->scale, Type::FLOAT, "权重的初始化尺度");
+            check_scale(weight->scale);
+        } else if (weight->init == "uniform") {
+            error(weight->loc, "uniform 必须写出范围, 例如 uniform(0.1)");
         }
         declare(weight->name, weight->loc, {SymbolKind::WEIGHT, Type::TENSOR});
     }
@@ -228,6 +239,47 @@ void SemaChecker::check_layer(Layer* layer) {
     Symbol symbol = {SymbolKind::LAYER, Type::ERROR};
     symbol.layer = layer;
     declare(layer->name, layer->loc, symbol);
+}
+
+/* 初始化尺度在建层时求值, 那时只有层的维度和全局常量可用. */
+void SemaChecker::check_scale(const Expression* expr) {
+    switch (expr->kind) {
+        case ExpKind::NUMBER:
+        case ExpKind::REAL: return;
+        case ExpKind::VARIABLE: {
+            const Symbol* symbol = lookup(expr->name);
+            const bool usable = symbol != nullptr && (symbol->kind == SymbolKind::DIMENSION ||
+                                                      symbol->kind == SymbolKind::CONSTANT);
+            if (usable || symbol == nullptr) {
+                return;
+            }
+            break;
+        }
+        case ExpKind::UNARY:
+            if (expr->unary_op != UnaryOp::NOT) {
+                check_scale(expr->lhs);
+                return;
+            }
+            break;
+        case ExpKind::BINARY: {
+            const BinaryOp op = expr->binary_op;
+            if (op == BinaryOp::ADD || op == BinaryOp::SUB || op == BinaryOp::MUL ||
+                op == BinaryOp::DIV) {
+                check_scale(expr->lhs);
+                check_scale(expr->rhs);
+                return;
+            }
+            break;
+        }
+        case ExpKind::CALL:
+            if (expr->name == "sqrt" && expr->args.size() == 1) {
+                check_scale(expr->args[0]);
+                return;
+            }
+            break;
+        default: break;
+    }
+    error(expr->loc, "初始化尺度只能使用数字、层的维度、全局常量、+ - * / 和 sqrt");
 }
 
 void SemaChecker::check_instance(Instance* inst) {
@@ -580,7 +632,8 @@ Type SemaChecker::check_builtin(Expression* expr) {
         return Type::ERROR;
     }
 
-    if (expr->builtin->id == BuiltinId::UPDATE) {
+    const BuiltinId id = expr->builtin->id;
+    if (id == BuiltinId::UPDATE || id == BuiltinId::RESTORE) {
         updating_.insert(func_);
         if (in_layer_) {
             error(expr->loc, "layer 的 forward 不能更新权重");

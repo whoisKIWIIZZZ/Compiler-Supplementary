@@ -1,0 +1,9 @@
+layer Bad(dim N) {
+    param Tensor[N] a = uniform;
+    param Tensor[N] b = zeros(1.0);
+    param Tensor[N] c = normal(exp(1.0));
+    Tensor[N] forward(Tensor[N] x) {
+        load_weights("a");
+        return x + a;
+    }
+}

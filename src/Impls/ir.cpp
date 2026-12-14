@@ -211,7 +211,9 @@ bool is_pure(const Value* x) {
         case Opcode::BUILTIN:
             // 未证明安全的下标、切片可能在运行时抛错, 即使返回值未使用也要保留.
             if (x->builtin->id == BuiltinId::SLICE || x->builtin->id == BuiltinId::EMBEDDING ||
-                x->builtin->id == BuiltinId::CROSS_ENTROPY) return false;
+                x->builtin->id == BuiltinId::CROSS_ENTROPY || x->builtin->id == BuiltinId::TAKE ||
+                x->builtin->id == BuiltinId::REPLACE)
+                return false;
             return x->builtin->pure;
         default: return false;
     }
@@ -371,7 +373,7 @@ void print_module(const Module* m, ostream& out) {
         out << ") {\n";
         for (const WeightInfo& weight : layer->weights) {
             out << "  weight " << weight.name << " : " << format_dims(weight.dims) << ' '
-                << weight.init << '\n';
+                << weight.init << (weight.scale.empty() ? "" : " " + weight.scale) << '\n';
         }
         for (const InstanceInfo* inst : layer->instances) {
             out << "  instance " << inst->name << " = " << inst->layer->name

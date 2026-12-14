@@ -1,0 +1,50 @@
+第 1 遍, 不优化:
+[bench] growing ours-fp32: 中位数 390.9 ms/步, 范围 390.7-394.7, 显存峰值 24.3 GiB
+其余都是优化后的代码:
+[bench] growing ours-fp32: 中位数 391.1 ms/步, 范围 390.9-398.2, 显存峰值 24.3 GiB
+[bench] growing theirs-fp32: 中位数 398.0 ms/步, 范围 397.3-401.4, 显存峰值 24.6 GiB
+[bench] growing ours-amp: 中位数 313.6 ms/步, 范围 312.5-315.6, 显存峰值 17.0 GiB
+[bench] growing theirs-amp: 中位数 297.2 ms/步, 范围 296.3-310.8, 显存峰值 16.6 GiB
+[bench] growing theirs-fp32-compile: 中位数 380.0 ms/步, 范围 379.4-380.8, 显存峰值 24.5 GiB
+[bench] growing theirs-amp-compile: 中位数 267.1 ms/步, 范围 266.7-276.3, 显存峰值 16.6 GiB
+第 1 遍, 不优化:
+[bench] texture ours-fp32: 中位数 387.1 ms/步, 范围 380.5-396.6, 显存峰值 19.0 GiB
+其余都是优化后的代码:
+[bench] texture ours-fp32: 中位数 386.0 ms/步, 范围 377.7-387.8, 显存峰值 19.0 GiB
+[bench] texture theirs-fp32: 中位数 409.4 ms/步, 范围 404.6-424.1, 显存峰值 29.3 GiB
+[bench] texture theirs-amp: 中位数 394.9 ms/步, 范围 381.8-408.1, 显存峰值 27.2 GiB
+[bench] texture theirs-fp32-compile: 中位数 371.1 ms/步, 范围 363.4-382.1, 显存峰值 29.3 GiB
+[bench] texture theirs-amp-compile: 中位数 367.1 ms/步, 范围 365.3-379.1, 显存峰值 27.2 GiB
+第 2 遍, 不优化:
+[bench] growing ours-fp32: 中位数 391.2 ms/步, 范围 390.8-395.7, 显存峰值 24.3 GiB
+其余都是优化后的代码:
+[bench] growing ours-fp32: 中位数 391.8 ms/步, 范围 391.4-392.3, 显存峰值 24.3 GiB
+[bench] growing theirs-fp32: 中位数 398.1 ms/步, 范围 397.6-400.1, 显存峰值 24.6 GiB
+[bench] growing ours-amp: 中位数 313.4 ms/步, 范围 312.4-330.6, 显存峰值 17.0 GiB
+[bench] growing theirs-amp: 中位数 297.1 ms/步, 范围 296.3-308.5, 显存峰值 16.6 GiB
+[bench] growing theirs-fp32-compile: 中位数 382.5 ms/步, 范围 380.6-385.2, 显存峰值 24.5 GiB
+[bench] growing theirs-amp-compile: 中位数 268.7 ms/步, 范围 267.1-276.9, 显存峰值 16.6 GiB
+第 2 遍, 不优化:
+[bench] texture ours-fp32: 中位数 388.0 ms/步, 范围 384.4-395.3, 显存峰值 19.0 GiB
+其余都是优化后的代码:
+[bench] texture ours-fp32: 中位数 388.0 ms/步, 范围 381.6-399.2, 显存峰值 19.0 GiB
+[bench] texture theirs-fp32: 中位数 413.4 ms/步, 范围 396.4-428.7, 显存峰值 29.3 GiB
+[bench] texture theirs-amp: 中位数 398.6 ms/步, 范围 383.4-408.4, 显存峰值 27.2 GiB
+[bench] texture theirs-fp32-compile: 中位数 371.9 ms/步, 范围 360.2-382.8, 显存峰值 29.3 GiB
+[bench] texture theirs-amp-compile: 中位数 365.7 ms/步, 范围 364.1-386.2, 显存峰值 27.2 GiB
+补测 (修正 compile 与 amp 的测法, 加入冻结 VGG 的对照):
+[bench] texture theirs-amp-frozen: 中位数 337.3 ms/步, 范围 320.5-355.3, 显存峰值 27.2 GiB
+[bench] growing ours-amp: 中位数 312.8 ms/步, 范围 311.6-334.4, 显存峰值 17.0 GiB
+[bench] growing ours-fp32-compile: 中位数 348.6 ms/步, 范围 348.1-351.8, 显存峰值 24.3 GiB
+[bench] growing ours-amp-compile: 中位数 284.7 ms/步, 范围 283.9-297.9, 显存峰值 17.0 GiB
+[bench] texture ours-amp: 中位数 377.4 ms/步, 范围 363.5-384.1, 显存峰值 17.2 GiB
+[bench] texture ours-fp32-compile: 中位数 363.5 ms/步, 范围 358.5-365.2, 显存峰值 19.0 GiB
+[bench] texture ours-amp-compile: 中位数 357.7 ms/步, 范围 352.0-369.4, 显存峰值 17.2 GiB
+[bench] texture theirs-fp32-frozen: 中位数 349.6 ms/步, 范围 337.0-369.1, 显存峰值 29.2 GiB
+[bench] texture theirs-amp-frozen: 中位数 335.6 ms/步, 范围 331.5-346.8, 显存峰值 27.2 GiB
+[bench] growing ours-amp: 中位数 313.0 ms/步, 范围 312.2-314.4, 显存峰值 17.0 GiB
+[bench] growing ours-fp32-compile: 中位数 349.2 ms/步, 范围 348.3-350.6, 显存峰值 24.3 GiB
+[bench] growing ours-amp-compile: 中位数 283.5 ms/步, 范围 282.7-299.5, 显存峰值 17.0 GiB
+[bench] texture ours-amp: 中位数 378.3 ms/步, 范围 371.7-384.5, 显存峰值 17.2 GiB
+[bench] texture ours-fp32-compile: 中位数 361.6 ms/步, 范围 357.4-365.6, 显存峰值 19.0 GiB
+[bench] texture ours-amp-compile: 中位数 358.6 ms/步, 范围 352.5-369.0, 显存峰值 17.2 GiB

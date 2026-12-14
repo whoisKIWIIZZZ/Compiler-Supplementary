@@ -1,0 +1,5 @@
+Step 0 loss 1.0425 pixel 0.1977 shape 0.3874 lpips 0.4574 overflow 0.0000
+Step 1 loss 1.3002 pixel 0.1962 shape 0.4533 lpips 0.4626 overflow 0.0019
+Step 2 loss 1.0408 pixel 0.1959 shape 0.3829 lpips 0.4575 overflow 0.0000
+Step 3 loss 1.0346 pixel 0.1959 shape 0.3822 lpips 0.4564 overflow 0.0000
+Step 4 loss 1.0212 pixel 0.1944 shape 0.3793 lpips 0.4476 overflow 0.0000

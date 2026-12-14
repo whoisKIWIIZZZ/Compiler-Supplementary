@@ -149,7 +149,8 @@ class Flow {
             case Opcode::BUILTIN: {
                 auto id = x->builtin->id;
                 if (id == BuiltinId::LABELS) return {make_poly(0), make_poly(9)};
-                if (x->builtin->name == "argmax") {
+                if (id == BuiltinId::RANDINT) return {arg(0).lo, arg(1).hi - make_poly(1)};
+                if (x->builtin->name == "argmax" || x->builtin->name == "argsort") {
                     auto axis = constant_of(x->ops[1]->poly);
                     if (axis) return {make_poly(0), dim(x->ops[0], *axis) - make_poly(1)};
                 }
@@ -261,9 +262,11 @@ void Flow::check(Value* x, const State& s) {
     bool safe = false, invalid = false;
     string detail;
     const Poly zero = make_poly(0), one = make_poly(1);
-    if (id == BuiltinId::EMBEDDING || id == BuiltinId::CROSS_ENTROPY) {
+    if (id == BuiltinId::EMBEDDING || id == BuiltinId::CROSS_ENTROPY || id == BuiltinId::TAKE ||
+        id == BuiltinId::REPLACE) {
         Range r = get(x->ops[1], s);
-        Poly n = dim(x->ops[0], id == BuiltinId::EMBEDDING ? 0 : 1);
+        const bool rows = id == BuiltinId::EMBEDDING || id == BuiltinId::REPLACE;
+        Poly n = dim(x->ops[0], rows ? 0 : 1);
         safe = le(zero, r.lo) && le(r.hi + one, n);
         invalid = le(n, r.lo) || le(r.hi + one, zero);
         detail = "下标值域 " + show(r) + ", 合法范围 " + show({zero, n - one});

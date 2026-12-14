@@ -150,9 +150,8 @@ Unit* Parser::parse_unit() {
             unit->imports.push_back(parse_import());
             continue;
         }
-        bool publish = cur().lexeme == "pub" &&
-            peek(1).kind != TokKind::Scope &&
-            !(peek(1).kind == TokKind::Ident && peek(2).kind == TokKind::LParen);
+        bool publish = cur().lexeme == "pub" && peek(1).kind != TokKind::Scope &&
+                       !(peek(1).kind == TokKind::Ident && peek(2).kind == TokKind::LParen);
         if (publish) consume();
         if (kind(TokKind::KwConst)) {
             unit->consts.push_back(parse_decl());
@@ -282,6 +281,10 @@ Weight* Parser::parse_weight() {
     if (match(TokKind::Assign)) {
         SourceLoc loc;
         weight->init = parse_name("初始化方式", loc);
+        if (match(TokKind::LParen)) {
+            weight->scale = parse_expr();
+            expect(TokKind::RParen, "缺少 ')'");
+        }
     }
     finish_statement(before);
     return weight;

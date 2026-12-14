@@ -1,0 +1,16 @@
+// take_rows 的批大小, replace_rows 的行宽, load 的形状都参与检查.
+Tensor[B, S, D] take(Tensor[A, V, D] x, Index[B, S] index) {
+    return take_rows(x, index);
+}
+
+Tensor[V, D] put(Tensor[V, D] table, Index[N] index, Tensor[N, E] rows) {
+    return replace_rows(table, index, rows);
+}
+
+Tensor[2, 3] read() {
+    return load("missing", [3, 2]);
+}
+
+Tensor[N, 3, 8, 8] grow(Tensor[N, 3, H, W] x) {
+    return resize(x, 8, 4);
+}

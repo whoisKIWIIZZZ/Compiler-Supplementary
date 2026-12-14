@@ -1,0 +1,48 @@
+/*  LPIPS 感知距离 (VGG16 版), 对应原仓库使用的 lpips 包.
+    逐层取 VGG 特征, 沿通道归一化后求差的平方, 再用训练好的通道权重加权. */
+from "vgg.tt" import normalize, conv1_1, conv1_2, conv2_1, conv2_2, conv3_1, conv3_2, conv3_3;
+from "vgg.tt" import conv4_1, conv4_2, conv4_3, conv5_1, conv5_2, conv5_3;
+
+Tensor[3] triple(float a, float b, float c) {
+    Tensor unit = ones([1]);
+    return concat(concat(unit * a, unit * b, 0), unit * c, 0);
+}
+
+/* 每个位置的通道向量缩放到单位长度. 加 1e-20 使零向量处的梯度是 0 而不是 NaN. */
+Tensor[N, C, H, W] unit_channels(Tensor[N, C, H, W] x) {
+    Tensor length = sqrt(sum(x * x, 1) + 1e-20);
+    return x / (reshape(length, [N, 1, H, W]) + 1e-10);
+}
+
+Tensor[] compare(Tensor[N, C, H, W] x, Tensor[N, C, H, W] y, Tensor[C] weight) {
+    Tensor gap = unit_channels(x) - unit_channels(y);
+    return mean(sum(gap * gap * reshape(weight, [C, 1, 1]), 1));
+}
+
+Tensor[N, 3, H, W] prepare(Tensor[N, 3, H, W] x) {
+    return normalize(2.0 * x - 1.0, triple(-0.030, -0.088, -0.188), triple(0.458, 0.448, 0.450));
+}
+
+/*  输入取值 [0, 1], 返回对批次平均的距离. 经过 4 次减半的池化, 边长必须是 16 的倍数 16 * P. */
+pub Tensor[] lpips(dim P, Tensor[N, 3, 16 * P, 16 * P] image,
+                   Tensor[N, 3, 16 * P, 16 * P] target) {
+    Tensor x = conv1_2(conv1_1(prepare(image)));
+    Tensor y = conv1_2(conv1_1(prepare(target)));
+    Tensor total = compare(x, y, load("lpips/lin0", [64]));
+
+    x = conv2_2(conv2_1(max_pool2d(x, 2, 2)));
+    y = conv2_2(conv2_1(max_pool2d(y, 2, 2)));
+    total = total + compare(x, y, load("lpips/lin1", [128]));
+
+    x = conv3_3(conv3_2(conv3_1(max_pool2d(x, 2, 2))));
+    y = conv3_3(conv3_2(conv3_1(max_pool2d(y, 2, 2))));
+    total = total + compare(x, y, load("lpips/lin2", [256]));
+
+    x = conv4_3(conv4_2(conv4_1(max_pool2d(x, 2, 2))));
+    y = conv4_3(conv4_2(conv4_1(max_pool2d(y, 2, 2))));
+    total = total + compare(x, y, load("lpips/lin3", [512]));
+
+    x = conv5_3(conv5_2(conv5_1(max_pool2d(x, 2, 2))));
+    y = conv5_3(conv5_2(conv5_1(max_pool2d(y, 2, 2))));
+    return total + compare(x, y, load("lpips/lin4", [512]));
+}

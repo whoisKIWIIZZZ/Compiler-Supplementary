@@ -1,0 +1,36 @@
+/*  SIREN 解码器, 对应原仓库 models/siren.py: 输入细胞特征与细胞内坐标, 输出像素.
+    两个隐藏层, 最后一层线性. 张量的通道放在最后一维. */
+const float OMEGA = 10.0;
+
+layer FirstSine(dim I, dim O) {
+    param Tensor[I, O] w = uniform(1.0 / I);
+    param Tensor[O] b = uniform(1.0 / sqrt(I));
+
+    Tensor[N, Y, X, O] forward(Tensor[N, Y, X, I] x) {
+        return sin(OMEGA * (x @ w + b));
+    }
+}
+
+layer Linear(dim I, dim O) {
+    param Tensor[I, O] w = uniform(sqrt(6.0 / I) / OMEGA);
+    param Tensor[O] b = uniform(1.0 / sqrt(I));
+
+    Tensor[N, Y, X, O] forward(Tensor[N, Y, X, I] x) {
+        return x @ w + b;
+    }
+}
+
+// C 细胞通道数, K 坐标特征数, M 隐藏层宽度, O 输出通道数.
+pub layer Siren(dim C, dim K, dim M, dim O) {
+    FirstSine first(K + C, M);
+    Linear second(M, M);
+    Linear third(M, M);
+    Linear last(M, O);
+
+    Tensor[N, Y, X, O] forward(Tensor[N, Y, X, C] cells, Tensor[N, Y, X, K] coords) {
+        Tensor x = first(concat(coords, cells, 3));
+        x = sin(OMEGA * second(x));
+        x = sin(OMEGA * third(x));
+        return last(x);
+    }
+}

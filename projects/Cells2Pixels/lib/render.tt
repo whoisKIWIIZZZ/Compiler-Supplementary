@@ -1,0 +1,39 @@
+/*  把细胞网格放大成像素网格, 对应原仓库 utils/render.py 的 Renderer2D.
+    每个细胞展开成 S x S 个像素, 特征双线性插值, 坐标是像素在细胞内的位置. */
+from "nca.tt" import pad_circular;
+
+const float PI = 3.141592653589793;
+
+pub Tensor[B, H, W, C] channels_last(Tensor[B, C, H, W] x) {
+    return transpose(transpose(x, 1, 2), 2, 3);
+}
+
+pub Tensor[B, C, H, W] channels_first(Tensor[B, H, W, C] x) {
+    return transpose(transpose(x, 2, 3), 1, 2);
+}
+
+/* 先环形填充再放大, 最后切掉填充的部分, 这样边界处的插值也是环形的. */
+pub Tensor[B, H * S, W * S, C] upsample_cells(dim S, Tensor[B, C, H, W] x) {
+    Tensor big = resize(pad_circular(x), (H + 2) * S, (W + 2) * S);
+    Tensor tall = slice(big, 2, S, S + H * S);
+    return channels_last(slice(tall, 3, S, S + W * S));
+}
+
+/* 一个方向上的细胞内坐标, 取值 (-1, 1), 每个细胞重复一遍. */
+Tensor[H * S] cell_offsets(dim H, dim S) {
+    Tensor offset = (arange(S) / S - 0.5 + 0.5 / S) * 2.0;
+    return reshape(zeros([H, 1]) + offset, [H * S]);
+}
+
+/* 每个像素的 (行, 列) 坐标. */
+pub Tensor[B, H * S, W * S, 2] cell_coords(dim B, dim H, dim W, dim S) {
+    Tensor blank = zeros([B, H * S, W * S, 1]);
+    Tensor rows = blank + reshape(cell_offsets(H, S), [H * S, 1, 1]);
+    Tensor columns = blank + reshape(cell_offsets(W, S), [W * S, 1]);
+    return concat(rows, columns, 3);
+}
+
+/* 坐标的正余弦特征, 频率数为 1. */
+pub Tensor[B, Y, X, K * 2] fourier(Tensor[B, Y, X, K] coords) {
+    return concat(sin(coords * PI), cos(coords * PI), 3);
+}

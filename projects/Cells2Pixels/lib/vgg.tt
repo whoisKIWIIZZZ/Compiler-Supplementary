@@ -1,0 +1,76 @@
+/*  VGG16 的卷积部分, 两个感知损失共用. 权重从数据目录读取, 不参与训练.
+    每个函数是一层 "卷积 + ReLU", 数字与论文里的层名一致. */
+
+Tensor[N, O, H, W] conv(Tensor[N, I, H, W] x, Tensor[O, I, 3, 3] w, Tensor[O] b) {
+    return relu(conv2d(x, w, 1, 1) + reshape(b, [1, O, 1, 1]));
+}
+
+/* 减去均值再除以标准差, 每个通道各用一组. */
+pub Tensor[N, 3, H, W] normalize(Tensor[N, 3, H, W] x, Tensor[3] center, Tensor[3] spread) {
+    return (x - reshape(center, [3, 1, 1])) / reshape(spread, [3, 1, 1]);
+}
+
+pub Tensor[N, 64, H, W] conv1_1(Tensor[N, 3, H, W] x) {
+    Tensor w = load("vgg16/0.weight", [64, 3, 3, 3]);
+    return conv(x, w, load("vgg16/0.bias", [64]));
+}
+
+pub Tensor[N, 64, H, W] conv1_2(Tensor[N, 64, H, W] x) {
+    Tensor w = load("vgg16/2.weight", [64, 64, 3, 3]);
+    return conv(x, w, load("vgg16/2.bias", [64]));
+}
+
+pub Tensor[N, 128, H, W] conv2_1(Tensor[N, 64, H, W] x) {
+    Tensor w = load("vgg16/5.weight", [128, 64, 3, 3]);
+    return conv(x, w, load("vgg16/5.bias", [128]));
+}
+
+pub Tensor[N, 128, H, W] conv2_2(Tensor[N, 128, H, W] x) {
+    Tensor w = load("vgg16/7.weight", [128, 128, 3, 3]);
+    return conv(x, w, load("vgg16/7.bias", [128]));
+}
+
+pub Tensor[N, 256, H, W] conv3_1(Tensor[N, 128, H, W] x) {
+    Tensor w = load("vgg16/10.weight", [256, 128, 3, 3]);
+    return conv(x, w, load("vgg16/10.bias", [256]));
+}
+
+pub Tensor[N, 256, H, W] conv3_2(Tensor[N, 256, H, W] x) {
+    Tensor w = load("vgg16/12.weight", [256, 256, 3, 3]);
+    return conv(x, w, load("vgg16/12.bias", [256]));
+}
+
+pub Tensor[N, 256, H, W] conv3_3(Tensor[N, 256, H, W] x) {
+    Tensor w = load("vgg16/14.weight", [256, 256, 3, 3]);
+    return conv(x, w, load("vgg16/14.bias", [256]));
+}
+
+pub Tensor[N, 512, H, W] conv4_1(Tensor[N, 256, H, W] x) {
+    Tensor w = load("vgg16/17.weight", [512, 256, 3, 3]);
+    return conv(x, w, load("vgg16/17.bias", [512]));
+}
+
+pub Tensor[N, 512, H, W] conv4_2(Tensor[N, 512, H, W] x) {
+    Tensor w = load("vgg16/19.weight", [512, 512, 3, 3]);
+    return conv(x, w, load("vgg16/19.bias", [512]));
+}
+
+pub Tensor[N, 512, H, W] conv4_3(Tensor[N, 512, H, W] x) {
+    Tensor w = load("vgg16/21.weight", [512, 512, 3, 3]);
+    return conv(x, w, load("vgg16/21.bias", [512]));
+}
+
+pub Tensor[N, 512, H, W] conv5_1(Tensor[N, 512, H, W] x) {
+    Tensor w = load("vgg16/24.weight", [512, 512, 3, 3]);
+    return conv(x, w, load("vgg16/24.bias", [512]));
+}
+
+pub Tensor[N, 512, H, W] conv5_2(Tensor[N, 512, H, W] x) {
+    Tensor w = load("vgg16/26.weight", [512, 512, 3, 3]);
+    return conv(x, w, load("vgg16/26.bias", [512]));
+}
+
+pub Tensor[N, 512, H, W] conv5_3(Tensor[N, 512, H, W] x) {
+    Tensor w = load("vgg16/28.weight", [512, 512, 3, 3]);
+    return conv(x, w, load("vgg16/28.bias", [512]));
+}

@@ -1,0 +1,6 @@
+// 冒烟测试: 完整分辨率与批大小, 只走 5 步.
+from "growing.tt" import train;
+
+void main() {
+    train(1, 5, 1);
+}

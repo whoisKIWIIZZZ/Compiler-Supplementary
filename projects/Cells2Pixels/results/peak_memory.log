@@ -1,0 +1,12 @@
+Step 0 loss 1.0627 pixel 0.1977 shape 0.3874 lpips 0.4776 overflow 0.0000
+Step 1 loss 1.6012 pixel 0.1946 shape 0.5555 lpips 0.4707 overflow 0.0038
+Step 2 loss 1.0407 pixel 0.1917 shape 0.3795 lpips 0.4473 overflow 0.0002
+Step 3 loss 1.0161 pixel 0.1903 shape 0.3718 lpips 0.4538 overflow 0.0000
+Step 4 loss 0.9968 pixel 0.1851 shape 0.3594 lpips 0.4523 overflow 0.0000
+growing max steps: peak GiB 29.3 sec 3.9
+Step 0 loss 17.7292 style 8.8646 overflow 0.0000
+Step 1 loss 17.3329 style 8.6665 overflow 0.0000
+Step 2 loss 15.2442 style 7.6221 overflow 0.0000
+Step 3 loss 15.0530 style 7.5265 overflow 0.0000
+Step 4 loss 13.9834 style 6.9868 overflow 0.0001
+texture max steps: peak GiB 23.2 sec 4.9

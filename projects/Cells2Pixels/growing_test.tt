@@ -1,0 +1,6 @@
+// 读取 out/growing_weights.pt, 生成图像.
+from "growing.tt" import test;
+
+void main() {
+    test(512);
+}

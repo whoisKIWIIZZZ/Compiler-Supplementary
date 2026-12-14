@@ -198,6 +198,7 @@ class Resolver {
             for (auto* w : l->weights) {
                 local(w->name, w->loc);
                 spec(w->spec);
+                expr(w->scale);
             }
             for (auto* i : l->instances) {
                 local(i->name, i->loc);

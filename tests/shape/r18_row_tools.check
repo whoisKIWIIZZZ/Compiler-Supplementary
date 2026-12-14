@@ -1,0 +1,13 @@
+reject
+r18_row_tools.tt:3:12: error: take_rows 的批大小不同: 数据 [A, V, D], 下标 [B, S], 需要 A == B, 反例: A=3, B=2
+        return take_rows(x, index);
+               ^
+r18_row_tools.tt:7:12: error: replace_rows 的新行与表不匹配: 表 [V, D], 下标 [N], 新行 [N, E], 需要 E == D, 反例: D=3, E=2
+        return replace_rows(table, index, rows);
+               ^
+r18_row_tools.tt:11:12: error: 返回值的形状与标注不符: 实际 [3, 2], 标注 [2, 3], 需要 3 == 2
+        return load("missing", [3, 2]);
+               ^
+r18_row_tools.tt:15:12: error: 返回值的形状与标注不符: 实际 [N, 3, 8, 4], 标注 [N, 3, 8, 8], 需要 4 == 8
+        return resize(x, 8, 4);
+               ^

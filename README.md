@@ -75,6 +75,10 @@ python3 scripts/run.py examples/modules/train.tt -- --data random
 
 正确率是随机种子 0 下单次运行的结果。`mnist_mlp` 用 CPU，另外两个用 MPS。
 
+## 较大的项目
+
+[projects/Cells2Pixels](projects/Cells2Pixels/README.md) 用多个 `.tt` 文件复刻了论文 *Neural Cellular Automata: From Cells to Pixels* 的两个二维任务，训练一步的损失和梯度与原仓库逐项对照过。
+
 ## 编译流程
 
 | 阶段 | 源文件 | 方法 |
@@ -111,4 +115,4 @@ python3 scripts/test.py                        # 回归测试
 - 重新编写：语义分析、IR 定义、IR 生成、符号多项式、形状分析、各优化 pass、Python 代码生成、运行时、全部测试与实验脚本。
 - 删除：RISC-V 后端及只服务于 ToyC 的优化。
 
-初版新编写的部分由 AI（Claude）生成；后续模块系统与值域分析扩展由 Codex 实现。没有使用 ANTLR、Flex、Bison 等工具。
+初版新编写的部分由 AI（Claude）生成；后续模块系统与值域分析扩展由 Codex 实现；Cells2Pixels 项目及其需要的内建函数由 Claude 编写。没有使用 ANTLR、Flex、Bison 等工具。

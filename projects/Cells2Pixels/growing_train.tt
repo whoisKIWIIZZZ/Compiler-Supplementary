@@ -1,0 +1,6 @@
+// 完整训练, 规模与原配置相同.
+from "growing.tt" import train;
+
+void main() {
+    train(5, 4000, 250);
+}

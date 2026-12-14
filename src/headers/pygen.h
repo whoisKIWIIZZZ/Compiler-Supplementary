@@ -8,5 +8,8 @@
 
 #include "ir.h"
 
+/* 把 ToyTensor 的名字换成不与 Python 冲突的写法. */
+string mangle_name(const string& name);
+
 /* dynamic 为真时在每个函数入口都检查形参形状, 用来和静态分析对照. */
 void generate_python(const Module* m, bool dynamic, ostream& out);

@@ -26,7 +26,7 @@ Import    = "import" STRING "as" ID ";" | "from" STRING "import" ID { "," ID } "
 Ref       = ID [ "::" ID ] ;
 Const     = "const" ("int" | "float") ID "=" Expr ";" ;
 Layer     = "layer" ID "(" [ "dim" ID { "," "dim" ID } ] ")" "{" { Member } "}" ;
-Member    = "param" Type ID [ "=" ID ] ";" | Instance | Func ;
+Member    = "param" Type ID [ "=" ID [ "(" Expr ")" ] ] ";" | Instance | Func ;
 Instance  = Ref ID "(" [ Expr { "," Expr } ] ")" ";" ;
 Func      = Type ID "(" [ Param { "," Param } ] ")" Block ;
 Param     = ( Type | "dim" ) ID ;
@@ -101,6 +101,7 @@ Linear fc(784, 10);                   // 顶层实例, fc(x) 就是调用 forwar
 ```
 
 - 初始化方式可以写成 `= zeros`、`= ones`、`= normal`、`= kaiming`。
+- `= normal(s)` 指定标准差，`= uniform(s)` 在 `[-s, s)` 上均匀取值。`s` 在建层时求值，只能用数字、层的维度、全局常量、四则运算和 `sqrt`，例如 `uniform(sqrt(6.0 / I) / 10.0)`。
 - 层里可以包含其他层的实例，只能引用前面已经定义的层。
 - `sgd(loss, lr)` 与 `adam(loss, lr)` 做一次反向传播并更新全部顶层实例的权重。`forward` 不能直接或间接调用它们。
 - 程序从 `void main()` 开始。只有根模块可定义入口函数。没有入口的文件可以检查和生成库代码，但不能用 `scripts/run.py` 运行。
@@ -113,7 +114,13 @@ Linear fc(784, 10);                   // 顶层实例, fc(x) 就是调用 forwar
 | `+ - * /` | NumPy 广播：从末维对齐，相等或有一边为 1 |
 | `relu gelu tanh sigmoid exp log sqrt` | 形状不变，`exp log sqrt` 也接受标量 |
 | `layer_norm(x)` | 沿最后一维归一化，不含可学习参数 |
+| `sin cos abs` | 形状不变 |
+| `positive(x)` | 形状不变，大于 0 处为 1，其余为 0，没有梯度 |
+| `detach(x)` | 形状不变，截断梯度 |
+| `unit_grad(x)` | 形状不变，反向时把流回 `x` 的总梯度缩放到单位长度 |
 | `softmax(x, axis)` | 形状不变 |
+| `argsort(x, axis)` | 形状不变，得到从小到大排序的 `Index`。`argsort(rand([n]), 0)` 是随机排列 |
+| `max(x, axis)` | 去掉该轴 |
 | `sum(x) mean(x)` | → `[]` |
 | `sum(x, axis) mean(x, axis) argmax(x, axis)` | 去掉该轴，`argmax` 得到 `Index` |
 | `transpose(x, a, b)` | 交换两个轴 |
@@ -125,10 +132,19 @@ Linear fc(784, 10);                   // 顶层实例, fc(x) 就是调用 forwar
 | `conv2d(x, w, stride, pad)` | `[N,C,H,W]`、`[O,C,K1,K2]` → `[N,O,H',W']` |
 | `max_pool2d avg_pool2d(x, k, stride)` | `[N,C,H,W]` → `[N,C,H',W']` |
 | `embedding(table, index)` | `[V,D]`、`[...]` → `[...,D]` |
+| `take_rows(x, index)` | `[B,V,D]`、`[B,S]` → `[B,S,D]`，每个批次各取自己的行 |
+| `replace_rows(table, index, rows)` | `[V,...]`、`[N]`、`[N,...]` → `[V,...]`，返回新表，原表不变 |
+| `resize(x, h, w)` | `[N,C,H,W]` → `[N,C,h,w]`，双线性插值 |
 | `cross_entropy(scores, labels)` | `[N,C]`、`[N]` → `[]` |
 | `equal(a, b)` | 两个 `Index` 逐元素比较，得到 0 / 1 的 `Tensor` |
 | `item(x)` | 0 维张量 → `float` |
-| `zeros ones randn([...])` | 创建张量 |
+| `zeros ones randn rand([...])` | 创建张量，`rand` 在 `[0, 1)` 上均匀取值 |
+| `arange(n)` | → `[n]`，内容是 0 到 n-1 |
+| `randint(low, high)` | → `int`，取值 `[low, high)` |
+| `load("name", [...])` | 读数据目录下的 `name.pt`，运行时核对形状 |
+| `save("name", x)` | 把张量写到 `name.pt` |
+| `save_weights("name") load_weights("name")` | 存取全部顶层实例的权重 |
+| `adam_reset()` | 清空 `adam` 的动量 |
 | `train_images test_images(start, n)` | → `[n, 1, 28, 28]` |
 | `train_labels test_labels(start, n)` | → `Index[n]` |
 | `print(...)` | 输出任意个值 |
@@ -137,7 +153,7 @@ Linear fc(784, 10);                   // 顶层实例, fc(x) 就是调用 forwar
 
 ### 下标与切片边界
 
-`slice(x, axis, start, end)` 取半开区间，要求 `0 <= start < end <= size(x, axis)`。`embedding` 的下标必须在 `[0, V)`，`cross_entropy` 的标签必须在 `[0, C)`。编译器显示的值域是**闭区间**，例如 MNIST 标签为 `[0, 9]`，`argmax(x, axis)` 的结果为 `[0, size(x, axis)-1]`。值域中的 `?` 表示该端点未知。
+`slice(x, axis, start, end)` 取半开区间，要求 `0 <= start < end <= size(x, axis)`。`embedding`、`take_rows` 和 `replace_rows` 的下标必须在 `[0, V)`，`cross_entropy` 的标签必须在 `[0, C)`。编译器显示的值域是**闭区间**，例如 MNIST 标签为 `[0, 9]`，`argmax(x, axis)` 的结果为 `[0, size(x, axis)-1]`。值域中的 `?` 表示该端点未知。
 
 区间完全合法时记为 SAFE；确定违反边界时记为 UNSAFE 并拒绝；其他情况记为 MAY_FAIL，发出警告，运行时仍由切片函数或 PyTorch 检查。
 

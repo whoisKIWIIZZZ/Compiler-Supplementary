@@ -1,0 +1,13 @@
+reject
+r15_scale.tt:2:21: error: uniform 必须写出范围, 例如 uniform(0.1)
+        param Tensor[N] a = uniform;
+                        ^
+r15_scale.tt:3:21: error: 只有 normal 和 uniform 可以写尺度
+        param Tensor[N] b = zeros(1.0);
+                        ^
+r15_scale.tt:4:32: error: 初始化尺度只能使用数字、层的维度、全局常量、+ - * / 和 sqrt
+        param Tensor[N] c = normal(exp(1.0));
+                                   ^
+r15_scale.tt:6:9: error: layer 的 forward 不能更新权重
+            load_weights("a");
+            ^

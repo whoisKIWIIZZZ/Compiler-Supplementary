@@ -1,0 +1,81 @@
+/*  纹理外观损失, 对应原仓库 losses/appearance_loss.py.
+    在 VGG 的五层特征上各随机取 S 个位置, 用松弛的最优传输距离加上一二阶矩之差比较两组特征. */
+from "vgg.tt" import normalize, conv1_1, conv1_2, conv2_1, conv2_2, conv3_1, conv3_2, conv3_3;
+from "vgg.tt" import conv4_1, conv4_2, conv4_3, conv5_1;
+
+Tensor[3] triple(float a, float b, float c) {
+    Tensor unit = ones([1]);
+    return concat(concat(unit * a, unit * b, 0), unit * c, 0);
+}
+
+Tensor[N, 3, H, W] prepare(Tensor[N, 3, H, W] x) {
+    return normalize(x, triple(0.485, 0.456, 0.406), triple(0.229, 0.224, 0.225));
+}
+
+/* 每张图独立地不放回抽 S 个位置, 得到 S 个特征向量. */
+Tensor[N, S, C] sample_points(dim S, Tensor[N, C, H, W] x) {
+    Tensor points = transpose(reshape(x, [N, C, H * W]), 1, 2);
+    Index order = argsort(rand([N, H * W]), 1);
+    return take_rows(points, slice(order, 1, 0, S));
+}
+
+/* 加 1e-20 使零向量处的梯度是 0 而不是 NaN. */
+Tensor[N, S, 1] lengths(Tensor[N, S, C] x) {
+    return reshape(sqrt(sum(x * x, 2) + 1e-20), [N, S, 1]);
+}
+
+/* 两组向量两两之间的余弦距离, 各自找最近的对方再平均, 取两个方向中较大的. */
+pub Tensor[N] transport(Tensor[N, S, C] x, Tensor[N, S, C] y) {
+    Tensor scale = lengths(x) @ transpose(lengths(y), 1, 2) + 1e-10;
+    Tensor near = x @ transpose(y, 1, 2) / scale - 1.0;
+    Tensor forth = reshape(mean(-max(near, 1), 1), [N, 1]);
+    Tensor back = reshape(mean(-max(near, 2), 1), [N, 1]);
+    return max(concat(forth, back, 1), 1);
+}
+
+Tensor[N, C, C] covariance(Tensor[N, S, C] x, Tensor[N, C] center) {
+    Tensor gap = x - reshape(center, [N, 1, C]);
+    return transpose(gap, 1, 2) @ gap / (S - 1);
+}
+
+/* 均值与协方差之差. */
+pub Tensor[N] moments(Tensor[N, S, C] x, Tensor[N, S, C] y) {
+    Tensor mean_x = mean(x, 1);
+    Tensor mean_y = mean(y, 1);
+    Tensor gap = abs(covariance(x, mean_x) - covariance(y, mean_y));
+    return mean(abs(mean_x - mean_y), 1) + mean(flatten(gap, 1), 1);
+}
+
+/*  比较一层特征. x 有 B * T 张图, 每 T 张依次对应 T 个目标, 返回每个目标的损失. */
+Tensor[T] match(dim B, dim S, Tensor[B * T, C, H, W] x, Tensor[T, C, P, Q] y) {
+    Tensor copies = ones([B, 1, 1, 1, 1]) * reshape(y, [1, T, C, P, Q]);
+    Tensor points = sample_points(S, x);
+    Tensor wanted = sample_points(S, reshape(copies, [B * T, C, P, Q]));
+    Tensor loss = transport(points, wanted) + moments(points, wanted);
+    return mean(reshape(loss, [B, T]), 0);
+}
+
+/*  五层特征的损失之和. 目标图的边长是 16 * R, 能减半 4 次. images 的边长固定为 256,
+    所以 relu5_1 只有 16 x 16 = 256 个位置, 前四层都够取 1024 个. */
+pub Tensor[T] style_loss(dim B, dim R, Tensor[B * T, 3, 256, 256] images,
+                         Tensor[T, 3, 16 * R, 16 * R] targets) {
+    Tensor x = conv1_1(prepare(images));
+    Tensor y = conv1_1(prepare(targets));
+    Tensor total = match(B, 1024, x, y);
+
+    x = conv2_1(max_pool2d(conv1_2(x), 2, 2));
+    y = conv2_1(max_pool2d(conv1_2(y), 2, 2));
+    total = total + match(B, 1024, x, y);
+
+    x = conv3_1(max_pool2d(conv2_2(x), 2, 2));
+    y = conv3_1(max_pool2d(conv2_2(y), 2, 2));
+    total = total + match(B, 1024, x, y);
+
+    x = conv4_1(max_pool2d(conv3_3(conv3_2(x)), 2, 2));
+    y = conv4_1(max_pool2d(conv3_3(conv3_2(y)), 2, 2));
+    total = total + match(B, 1024, x, y);
+
+    x = conv5_1(max_pool2d(conv4_3(conv4_2(x)), 2, 2));
+    y = conv5_1(max_pool2d(conv4_3(conv4_2(y)), 2, 2));
+    return total + match(B, 256, x, y);
+}

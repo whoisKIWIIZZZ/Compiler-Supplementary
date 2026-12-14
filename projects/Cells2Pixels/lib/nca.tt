@@ -1,0 +1,72 @@
+/*  神经元胞自动机, 对应原仓库 models/nca2d.py 的 NCA.
+    状态是 [B, C, H, W]. 每一步: 固定卷积核感知邻居, 两层 1x1 卷积算出增量, 随机选一半细胞更新. */
+
+Tensor[1, 3] row(float a, float b, float c) {
+    Tensor unit = ones([1, 1]);
+    return concat(concat(unit * a, unit * b, 1), unit * c, 1);
+}
+
+/* 恒等、Sobel X、Sobel Y、拉普拉斯四个 3x3 核. 都能由一维核的外积得到. */
+pub Tensor[4, 1, 3, 3] perception_filters() {
+    Tensor center = row(0, 1, 0);
+    Tensor blur = row(1, 2, 1);
+    Tensor diff = row(-1, 0, 1);
+
+    Tensor identity = transpose(center, 0, 1) @ center;
+    Tensor sobel_x = transpose(blur, 0, 1) @ diff;
+    Tensor sobel_y = transpose(diff, 0, 1) @ blur;
+    Tensor laplacian = transpose(blur, 0, 1) @ blur - 16.0 * identity;
+
+    Tensor first = concat(identity, sobel_x, 0);
+    Tensor second = concat(sobel_y, laplacian, 0);
+    return reshape(concat(first, second, 0), [4, 1, 3, 3]);
+}
+
+/* 环形填充一圈, 左边界接右边界. */
+pub Tensor[B, C, H + 2, W + 2] pad_circular(Tensor[B, C, H, W] x) {
+    Tensor tall = concat(concat(slice(x, 2, H - 1, H), x, 2), slice(x, 2, 0, 1), 2);
+    return concat(concat(slice(tall, 3, W - 1, W), tall, 3), slice(tall, 3, 0, 1), 3);
+}
+
+/* 四个核分别作用在每个通道上, 同一通道的四个响应相邻. */
+pub Tensor[B, C * 4, H, W] perceive(Tensor[B, C, H, W] s, Tensor[4, 1, 3, 3] filters) {
+    Tensor flat = reshape(pad_circular(s), [B * C, 1, H + 2, W + 2]);
+    return reshape(conv2d(flat, filters, 1, 0), [B, C * 4, H, W]);
+}
+
+/* 走一步. gate 对每个细胞取 0 或 1, 概率各半. */
+pub Tensor[B, C, H, W] update(Tensor[B, C, H, W] s, Tensor[4, 1, 3, 3] filters,
+                              Tensor[F, C * 4, 1, 1] expand, Tensor[F] bias,
+                              Tensor[C, F, 1, 1] project) {
+    Tensor z = perceive(s, filters);
+    Tensor hidden = relu(conv2d(z, expand, 1, 0) + reshape(bias, [1, F, 1, 1]));
+    Tensor gate = positive(rand([B, 1, H, W]) - 0.5);
+    return s + conv2d(hidden, project, 1, 0) * gate;
+}
+
+/*  forward 一次走 steps 步.
+    原仓库在反向传播后把每个 NCA 权重的梯度除以自己的范数. 这里在循环外对权重套一次 unit_grad,
+    各步的梯度先累加到它身上, 再统一归一化, 两者等价. */
+pub layer Nca(dim C, dim F) {
+    param Tensor[F, C * 4, 1, 1] expand = normal(0.2 * sqrt(2.0 / (C * 4 + F)));
+    param Tensor[F] bias = uniform(1.0 / sqrt(C * 4));
+    param Tensor[C, F, 1, 1] project = zeros;
+
+    Tensor[B, C, H, W] forward(Tensor[B, C, H, W] s, int steps) {
+        Tensor filters = perception_filters();
+        Tensor w1 = unit_grad(expand);
+        Tensor b1 = unit_grad(bias);
+        Tensor w2 = unit_grad(project);
+        int i = 0;
+        while (i < steps) {
+            s = update(s, filters, w1, b1, w2);
+            i = i + 1;
+        }
+        return s;
+    }
+}
+
+/* 超出 [-1, 1] 的部分的平均绝对值. */
+pub Tensor[] overflow_loss(Tensor[B, C, H, W] s) {
+    return mean(relu(abs(s) - 1.0));
+}

@@ -1,0 +1,31 @@
+Step 0 loss 1.0450 pixel 0.1977 shape 0.3874 lpips 0.4565 overflow 0.0000
+/data4/YiShouzhuo/ResWM/.venv/lib/python3.10/site-packages/torchvision/models/_utils.py:207: UserWarning: The parameter 'pretrained' is deprecated since 0.13 and may be removed in the future, please use 'weights' instead.
+  warnings.warn(
+/data4/YiShouzhuo/ResWM/.venv/lib/python3.10/site-packages/torchvision/models/_utils.py:222: UserWarning: Arguments other than a weight enum or `None` for 'weights' are deprecated since 0.13 and may be removed in the future. The current behavior is equivalent to passing `weights=VGG16_Weights.IMAGENET1K_V1`. You can also use `weights=VGG16_Weights.DEFAULT` to get the most up-to-date weights.
+  warnings.warn(msg)
+== growing: 56 步, 损失 1.044960 / 原仓库 1.044960
+   expand     梯度相对误差 8.98e-06
+   bias       梯度相对误差 3.06e-06
+   project    梯度相对误差 5.97e-06
+   first.w    梯度相对误差 4.58e-05
+   first.b    梯度相对误差 4.85e-05
+   second.w   梯度相对误差 3.51e-05
+   second.b   梯度相对误差 3.40e-05
+   third.w    梯度相对误差 4.05e-05
+   third.b    梯度相对误差 4.06e-05
+   last.w     梯度相对误差 3.38e-05
+   last.b     梯度相对误差 3.02e-05
+Step 0 loss 17.3117 style 8.6558 overflow 0.0000
+Pseudo Target Channels:  {'pseudo_target_0': [6, 8, 0], 'pseudo_target_1': [7, 8, 2], 'pseudo_target_2': [3, 4, 0], 'pseudo_target_3': [4, 0, 2], 'pseudo_target_4': [8, 5, 4], 'pseudo_target_5': [7, 8, 2], 'pseudo_target_6': [2, 6, 3], 'pseudo_target_7': [4, 3, 5], 'pseudo_target_8': [6, 8, 3], 'pseudo_target_9': [4, 3, 7]}
+== texture: 123 步, 损失 17.311672 / 原仓库 17.311672
+   expand     梯度相对误差 5.58e-06
+   bias       梯度相对误差 4.30e-06
+   project    梯度相对误差 3.76e-06
+   first.w    梯度相对误差 4.01e-06
+   first.b    梯度相对误差 4.62e-06
+   second.w   梯度相对误差 4.22e-06
+   second.b   梯度相对误差 4.48e-06
+   third.w    梯度相对误差 4.29e-06
+   third.b    梯度相对误差 5.39e-06
+   last.w     梯度相对误差 4.09e-06
+   last.b     梯度相对误差 7.02e-06
