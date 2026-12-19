@@ -1,0 +1,23 @@
+# 仅发布完整配音版，其他导出和试音留在本地。
+/renders/*
+!/renders/ToyTensor-Qwen3.mp4
+
+# 本地 HyperFrames 制作工程与缓存
+/.hyperframes/
+/.thumbnails/
+/.waveform-cache/
+/build/
+__pycache__/
+/assets/
+/compositions/
+/records/
+/src/
+/index.html
+/hyperframes.json
+/meta.json
+/package.json
+/AGENTS.md
+/CLAUDE.md
+/PRODUCTION.md
+/REVIEW.md
+/SPEC.md

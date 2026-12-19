@@ -2,6 +2,10 @@
 
 ToyTensor 是一门描述神经网络的小语言。它的编译器从入口文件加载模块，在运行前检查张量形状、切片边界和下标值域，再生成 PyTorch 代码执行。本仓库是《编译原理》研究型项目“编译原理、方法和技术在深度学习领域的应用”的实现。
 
+**[观看演示视频（4 分 58 秒）](video/renders/ToyTensor-Qwen3.mp4)** · [视频章节与字幕](video/README.md) · [研究报告（PDF）](main.pdf)
+
+视频从下面这处漏写的转置讲起，展示编译器如何找出反例、优化矩阵乘法，最后用 ToyTensor 复现神经元胞自动机的图像生长与 PBR 纹理合成。想直接看变色龙从单个细胞长成图像，可以跳到 **03:57**。
+
 ```c
 Tensor[B, T, T] score(Tensor[B, T, D] q, Tensor[B, T, D] k) {
     return softmax(q @ k, 2);   // 忘了转置 k
