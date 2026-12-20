@@ -1,0 +1,4 @@
+Tensor[B, T, T] score(Tensor[B, T, D] q, Tensor[B, T, D] k) {
+    return softmax(q @ transpose(k, 1, 2), 2);
+}
+void main() { print(score(randn([2, 16, 16]), randn([2, 16, 16]))); }

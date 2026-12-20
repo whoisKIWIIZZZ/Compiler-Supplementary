@@ -111,12 +111,9 @@ python3 scripts/test.py                        # 回归测试
 
 `tests/` 每类用例里，`a` 开头应被接受，`r` 开头应被拒绝，`w` 开头应给出警告，`x` 开头会实际运行。
 
-## 来源
+## Acknowlegement
 
-本仓库由《编译系统实践》小组项目 Compiler-Practice 的提交 `cf27f10` 派生。
+thanks [zmy](https://github.com/zoomy14112),[fy](https://github.com/guuu1226) for their prior work.
 
-- 沿用后扩展：词法分析器、语法分析器骨架、支配树与 mem2reg、SSA 的 use-def 维护。
-- 重新编写：语义分析、IR 定义、IR 生成、符号多项式、形状分析、各优化 pass、Python 代码生成、运行时、全部测试与实验脚本。
-- 删除：RISC-V 后端及只服务于 ToyC 的优化。
-
-初版新编写的部分由 AI（Claude）生成；后续模块系统与值域分析扩展由 Codex 实现；Cells2Pixels 项目及其需要的内建函数由 Claude 编写。没有使用 ANTLR、Flex、Bison 等工具。
+## License
+MITNC

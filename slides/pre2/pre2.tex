@@ -1,0 +1,273 @@
+% !TeX program = xelatex
+% !TEX TS-program = xelatex
+\documentclass[aspectratio=1610,10pt]{beamer}
+\usepackage{ctex}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{color}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{tikz}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{microtype}
+\usepackage{float}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{fontspec}
+\usepackage{mathpazo}  % PazoMath 与 URW PalladioL；必须在 \setmainfont 之前加载
+\setmainfont{TeX Gyre Pagella}
+\setsansfont{TeX Gyre Heros}
+\setmonofont{Latin Modern Mono}[Scale=MatchLowercase]
+
+\usefonttheme{professionalfonts}          % 阻止 beamer 重设数学字体
+\renewcommand{\familydefault}{\rmdefault} % 正文回到 \rmfamily，即 Pagella
+\hypersetup{colorlinks,linkcolor=blue!50!black,urlcolor=blue!50!black}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
+
+\newcommand{\Rd}{\mathbb{R}^{D}}
+\newcommand{\T}{^{\mathsf T}}
+\newcommand{\sbar}{\bar s}
+\newcommand{\Hres}{H^{\mathrm{res}}}
+\newcommand{\Hpre}{H^{\mathrm{pre}}}
+\newtheorem{prop}{Property}
+
+\newcommand{\R}{\mathbb R}
+\newcommand{\E}{\mathbb E}
+\newcommand{\cS}{\mathcal S}
+\newcommand{\cA}{\mathcal A}
+\newcommand{\cM}{\mathcal M}
+\newcommand{\cH}{\mathcal H}
+\DeclareMathOperator{\rank}{rank}
+\DeclareMathOperator{\spn}{span}
+\DeclareMathOperator{\range}{range}
+\DeclarePairedDelimiter{\norm}{\lVert}{\rVert}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\newenvironment{modelrow}[1]{\par\medskip\noindent\textbf{\code{#1}}\par\nopagebreak\smallskip\noindent\begin{minipage}[c]{.47\linewidth}\centering}{\end{minipage}\par\medskip}
+\newcommand{\rulepart}{\end{minipage}\hfill\begin{minipage}[c]{.5\linewidth}\small}
+
+\tikzset{
+  box/.style={draw,rounded corners=2pt,minimum height=6.5mm,minimum width=10mm,font=\footnotesize,align=center,line width=.5pt,inner sep=2.5pt},
+  st/.style={box,fill=blue!12},
+  tr/.style={box,fill=orange!25},
+  lr/.style={box,fill=violet!15},
+  fx/.style={box,fill=gray!12},
+  key/.style={box,fill=teal!18,line width=.9pt},
+  op/.style={circle,draw,inner sep=.5pt,minimum size=5mm,font=\footnotesize,fill=white,line width=.5pt},
+  ar/.style={-{Stealth[length=1.7mm]},line width=.5pt},
+  fb/.style={ar,dashed,blue!60!black},
+  lab/.style={font=\scriptsize,inner sep=1.5pt},
+  bus/.style={circle,fill=black,inner sep=0pt,minimum size=1.3mm},
+}
+
+\definecolor{dkgreen}{rgb}{0,0.6,0}
+\definecolor{gray}{rgb}{0.5,0.5,0.5}
+\definecolor{mauve}{rgb}{0.58,0,0.82}
+
+\lstset{frame=tb,
+  language=Python,
+  aboveskip=3mm,
+  belowskip=3mm,
+  showstringspaces=false,
+  columns=flexible,
+  basicstyle={\small\ttfamily},
+  numbers=none,
+  numberstyle=\tiny\color{gray},
+  keywordstyle=\color{blue},
+  commentstyle=\color{dkgreen},
+  stringstyle=\color{mauve},
+  breaklines=true,
+  breakatwhitespace=true,
+  tabsize=3
+}
+\lstdefinestyle{toy}{language=C,morekeywords={Tensor,Index,layer,param,dim},basicstyle={\footnotesize\ttfamily},aboveskip=1mm,belowskip=1mm}
+\lstdefinestyle{out}{language={},columns=fixed,basicstyle={\scriptsize\ttfamily},aboveskip=1mm,belowskip=1mm}
+
+\title{编译技术在深度学习领域的应用}
+\subtitle{以张量语言 ToyTensor 的形状检查与代码生成为例}
+\author{易守拙 \and 杨研亮}
+\date{\today}
+
+
+\begin{document}
+\begin{frame}[plain]
+    \titlepage
+\end{frame}
+
+\begin{frame}[fragile]{问题: 形状写错了, PyTorch 却不报错}
+    计算注意力分数, 作者忘了转置 \code{k}. 当 $T=D=16$ 时:
+\begin{lstlisting}
+q = torch.randn(2, 16, 16)            # [B, T, D]
+k = torch.randn(2, 16, 16)            # [B, T, D]
+torch.softmax(q @ k, 2).shape         # torch.Size([2, 16, 16])
+\end{lstlisting}
+    \begin{itemize}
+        \item 程序照常运行, 但算出来的\textcolor{red}{已经不是注意力}
+        \item 换一组 $T \neq D$ 的数据才会崩溃, 可能已经训练了几小时
+        \item 形状只由程序文本决定, 可以沿程序逐条推导: 这正是编译器擅长的静态分析
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{方法: 从 ToyTensor 到 PyTorch}
+    \centering
+    \begin{tikzpicture}[node distance=5mm and 5mm]
+        \node[fx] (src) {\code{.tt} 源码};
+        \node[st,right=of src] (lex) {词法分析\\DFA};
+        \node[st,right=of lex] (par) {语法分析\\递归下降};
+        \node[st,right=of par] (sem) {语义分析\\符号表};
+        \node[tr,right=of sem] (ir) {SSA IR\\mem2reg};
+        \node[key,below=9mm of ir] (shape) {形状分析\\值域分析};
+        \node[key,left=of shape] (opt) {优化\\矩阵链重排};
+        \node[tr,left=of opt] (gen) {代码生成\\控制流还原};
+        \node[fx,left=of gen] (py) {PyTorch\\代码};
+        \draw[ar] (src)--(lex); \draw[ar] (lex)--(par); \draw[ar] (par)--(sem);
+        \draw[ar] (sem)--(ir); \draw[ar] (ir)--(shape); \draw[ar] (shape)--(opt);
+        \draw[ar] (opt)--(gen); \draw[ar] (gen)--(py);
+    \end{tikzpicture}
+    \bigskip
+    \begin{itemize}
+        \item 类 C 语法, 形状是类型的一部分: \code{Tensor[B, T, D]}
+        \item \code{B}, \code{T}, \code{D} 是维度变量, 表示\textcolor{blue}{任意正整数}. 检查通过即对所有取值成立
+        \item 编译器用 C++ 实现, 没有使用 Flex / Bison. 自动求导与 GPU 执行交给 PyTorch
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{核心: 形状分析}
+\begin{lstlisting}[style=toy]
+Tensor[B, T, T] score(Tensor[B, T, D] q, Tensor[B, T, D] k) {
+    return softmax(q @ k, 2);
+}
+\end{lstlisting}
+    编译器直接拒绝, 并给出反例:
+\begin{lstlisting}[style=out]
+score.tt:2:22: error: 矩阵乘 @ 的内维不相等: 左 [B, T, D], 右 [B, T, D],
+                      需要 D == T, 反例: D=3, T=2
+    return softmax(q @ k, 2);
+                     ^
+\end{lstlisting}
+    \begin{itemize}
+        \item 每一维是维度变量的\textcolor{blue}{整系数多项式}, 在 SSA 上做前向数据流分析, 迭代到不动点
+        \item 合并同类项后比较标准形, 就能判定 $H \cdot D = D \cdot H$, 不需要 SMT 求解器
+        \item 三种结论: 成立则删除运行时检查; 有反例则报错; 无法判断则警告, 并保留运行时检查
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{优化: 用形状选择更便宜的计算顺序}
+    \begin{figure}
+        \centering
+        \begin{tikzpicture}[node distance=6mm and 9mm]
+            \node[st] (d) {\code{down}\\{\scriptsize $1024\times 8$}};
+            \node[st,below=3mm of d] (u) {\code{up}\\{\scriptsize $8\times 1024$}};
+            \node[tr,right=of $(d.east)!.5!(u.east)$] (m) {中间结果\\{\scriptsize $1024\times 1024$}};
+            \node[st,below=3mm of u] (x) {\code{x}\\{\scriptsize $N\times 1024$}};
+            \node[fx,right=of m] (o) {结果};
+            \draw[ar] (d)--(m); \draw[ar] (u)--(m); \draw[ar] (m)--(o); \draw[ar] (x)-|(o);
+            \node[lab,above=2mm of d.north west,anchor=south west] {\textbf{优化前} \code{x @ (down @ up)}};
+            \begin{scope}[xshift=70mm]
+                \node[st] (x2) {\code{x}\\{\scriptsize $N\times 1024$}};
+                \node[st,below=3mm of x2] (d2) {\code{down}\\{\scriptsize $1024\times 8$}};
+                \node[key,right=of $(x2.east)!.5!(d2.east)$] (m2) {中间结果\\{\scriptsize $N\times 8$}};
+                \node[st,below=3mm of d2] (u2) {\code{up}\\{\scriptsize $8\times 1024$}};
+                \node[fx,right=of m2] (o2) {结果};
+                \draw[ar] (x2)--(m2); \draw[ar] (d2)--(m2); \draw[ar] (m2)--(o2); \draw[ar] (u2)-|(o2);
+                \node[lab,above=2mm of x2.north west,anchor=south west] {\textbf{优化后} \code{(x @ down) @ up}};
+            \end{scope}
+        \end{tikzpicture}
+        \caption{低秩适配层 (LoRA 风格). 加上公共子表达式消除, IR 从 15 条指令降到 9 条.}
+    \end{figure}
+    \begin{itemize}
+        \item 矩阵链动态规划, 代价是多项式; 只有证明对所有 $N$ 都不更贵时才重排
+        \item 整层乘加次数 $3145728N + 8388608 \;\to\; 1064960N$
+        \item Apple M3 CPU 上 200 次前向: 45.1\,ms $\to$ 14.0\,ms, \textcolor{red}{快 3.2 倍}
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{实验: 检查可靠吗?}
+    \begin{itemize}
+        \item 99 项回归测试全部通过
+        \item 变异测试: 随机改动三个 MNIST 程序的形状代码, 再对照静态结论与实际运行
+    \end{itemize}
+    \begin{columns}[T,onlytextwidth]
+        \begin{column}{0.48\textwidth}
+            \begin{table}
+                \centering
+                \caption{5000 个变异程序. 另有 1499 个超时或在此之前已被拒绝, 不计入.}
+                \begin{tabular}{@{}lrr@{}}
+                    \toprule
+                    静态结论 & 运行失败 & 运行成功 \\
+                    \midrule
+                    报错     & 3388 & 194 \\
+                    有警告   & 74 & 362 \\
+                    完全通过 & \textcolor{red}{\textbf{0}} & 982 \\
+                    \bottomrule
+                \end{tabular}
+            \end{table}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{table}
+                \centering
+                \caption{用 ToyTensor 写的 MNIST 网络.}
+                \begin{tabular}{@{}lr@{}}
+                    \toprule
+                    网络 & 测试正确率 \\
+                    \midrule
+                    两层全连接 & 96.5\% \\
+                    3 层视觉 Transformer & 96.3\% \\
+                    残差卷积网络 & \textbf{98.8\%} \\
+                    \bottomrule
+                \end{tabular}
+            \end{table}
+        \end{column}
+    \end{columns}
+    \bigskip
+    \begin{itemize}
+        \item 编译器判定完全通过的程序, 没有一个在运行时出现形状错误
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{实验: 复刻 Cells2Pixels (SIGGRAPH 2026)}
+    \begin{columns}[c,onlytextwidth]
+        \begin{column}{0.56\textwidth}
+            \begin{figure}
+                \centering
+                \includegraphics[width=\linewidth]{figures/growing_frames.png}
+                \caption{从一个细胞长出变色龙, 第 1 到 119 步.}
+            \end{figure}
+        \end{column}
+        \begin{column}{0.42\textwidth}
+            \begin{figure}
+                \centering
+                \includegraphics[width=.48\linewidth]{figures/growing_target.png}\hfill
+                \includegraphics[width=.48\linewidth]{figures/growing_result.png}
+                \caption{左: 目标图. 右: 迭代 512 步的输出, PSNR 24.3\,dB.}
+            \end{figure}
+        \end{column}
+    \end{columns}
+    \begin{itemize}
+        \item 约 700 行 ToyTensor, 包含网络、渲染器、损失与训练循环. 编译约 0.01 秒
+        \item 没有形状警告, 159 处下标检查全部静态证明安全
+        \item 同一步训练与原仓库对照, 梯度相对误差不超过 $5\times10^{-5}$
+        \item 生长任务在一张 RTX 4090 上训练 20000 步, 用时 2 小时 10 分
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{总结与局限}
+    \begin{itemize}
+        \item \textbf{正确性}: 不指定维度取值, 就能证明形状与下标安全, 或者给出反例
+        \item \textbf{优化}: 形状信息让编译器能选择矩阵乘的顺序, 低秩层快 3.2 倍
+        \item \textbf{实用性}: 能写出真实规模的训练程序, 数值与原实现一致
+    \end{itemize}
+    \bigskip
+    \begin{itemize}
+        \item 局限: 对大程序没有提速. 同为单精度时, 每步耗时与原仓库基本持平
+        \item 局限: 只生成单精度代码. 原仓库默认用半精度, 生长任务因此比它慢约 32\%
+        \item 下一步: 由编译器推导每个值的精度, 自动生成半精度代码
+    \end{itemize}
+    \bigskip
+    \centering
+    \url{https://github.com/whoisKIWIIZZZ/Compiler-Supplementary}
+\end{frame}
+\end{document}
